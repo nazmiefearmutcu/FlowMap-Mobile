@@ -1,5 +1,8 @@
 package com.nazmiefearmutcu.flowmap.mobile
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
+import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -34,7 +37,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,15 +67,42 @@ import com.nazmiefearmutcu.flowmap.mobile.ui.screens.me.MeScreen
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.news.NewsScreen
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.FlowMapTheme
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.FmPalette
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Palettes
 
 class MainActivity : ComponentActivity() {
+    /** Symbol to open on the chart, from a tapped alert notification. */
+    private val openSymbol = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("open_symbol")?.let { openSymbol.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent?.getStringExtra("open_symbol")?.let { openSymbol.value = it }
+        applyBars(Fm.palette)
+        setContent {
+            val s = AppGraph.settings
+            val mode by s.theme.collectAsState()
+            val accent by s.accent.collectAsState()
+            val style by s.colorStyle.collectAsState()
+            val redUp by s.redUp.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val palette = remember(mode, accent, systemDark) { Palettes.build(mode, accent, systemDark) }
+            Fm.apply(palette, style, redUp)
+            LaunchedEffect(palette) { applyBars(palette) }
+            FlowMapTheme(palette) { FlowMapRoot(openSymbol) }
+        }
+    }
+
+    /** Status and navigation bar colours follow the theme. */
+    private fun applyBars(p: FmPalette) {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Fm.bg.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(Fm.surface.toArgb()),
+            statusBarStyle = if (p.dark) SystemBarStyle.dark(p.bg.toArgb()) else SystemBarStyle.light(p.bg.toArgb(), p.text.toArgb()),
+            navigationBarStyle = if (p.dark) SystemBarStyle.dark(p.surface.toArgb()) else SystemBarStyle.light(p.surface.toArgb(), p.text.toArgb()),
         )
-        setContent { FlowMapTheme { FlowMapRoot() } }
     }
 
     override fun onStart() {
@@ -81,20 +116,37 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Dest(val label: String, val icon: ImageVector) {
+private enum class Dest(private val labelEn: String, val icon: ImageVector) {
     HOME("Home", Icons.Default.Home),
     MARKETS("Markets", Icons.Default.BarChart),
     CHART("Chart", Icons.Default.ShowChart),
     NEWS("News", Icons.AutoMirrored.Filled.Article),
-    ME("Me", Icons.Default.Person),
+    ME("Me", Icons.Default.Person);
+
+
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { HOME -> "Ana sayfa"; MARKETS -> "Piyasalar"; CHART -> "Grafik"; NEWS -> "Haberler"; ME -> "Profil" })
 }
 
 @Composable
-private fun FlowMapRoot() {
+private fun FlowMapRoot(openSymbol: MutableState<String?>) {
     var dest by rememberSaveable { mutableStateOf(Dest.HOME) }
     var homeTab by rememberSaveable { mutableIntStateOf(1) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val accepted by AppGraph.settings.disclaimerAccepted.collectAsState()
+    // Turning the phone sideways on the Chart tab shows the chart alone, as on exchange apps.
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val hideChrome = fullscreen || (landscape && dest == Dest.CHART)
+    LaunchedEffect(openSymbol.value) {
+        openSymbol.value?.let { AppGraph.settings.setSymbol(it); dest = Dest.CHART; openSymbol.value = null }
+    }
+    val alertBanner = remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        AppGraph.alerts.fired.collect { a ->
+            alertBanner.value = "🔔 " + a.describe()
+            kotlinx.coroutines.delay(6_000)
+            alertBanner.value = null
+        }
+    }
 
     BackHandler(enabled = fullscreen || dest != Dest.HOME) {
         if (fullscreen) fullscreen = false else dest = Dest.HOME
@@ -112,8 +164,16 @@ private fun FlowMapRoot() {
                 Dest.ME -> MeScreen()
             }
         }
-        if (!fullscreen) BottomBar(dest) { dest = it; fullscreen = false }
+        if (!hideChrome) BottomBar(dest) { dest = it; fullscreen = false }
         else Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+    }
+    alertBanner.value?.let { msg ->
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars), contentAlignment = Alignment.TopCenter) {
+            Text(
+                msg, color = Fm.text, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(12.dp).clip(RoundedCornerShape(14.dp)).background(Fm.surfaceTop).clickable { alertBanner.value = null }.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
     }
     if (!accepted) DisclaimerDialog { AppGraph.settings.acceptDisclaimer() }
 }
@@ -148,12 +208,12 @@ private fun DisclaimerDialog(onAccept: () -> Unit) {
         title = { PixelWordmark(height = 20.dp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Welcome to FlowMap Mobile.", color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Text("FlowMap shows public market data from Binance and Bybit. Liquidation heatmaps are model estimates, not observed orders.", color = Fm.textDim)
-                Text("It is not investment advice, is not a broker and cannot place trades. Data can be delayed or incomplete.", color = Fm.yellow)
+                Text(tr("Welcome to FlowMap Mobile.", "FlowMap Mobile'a hoş geldin."), color = Fm.text, fontWeight = FontWeight.SemiBold)
+                Text(tr("FlowMap shows public market data from Binance and Bybit. Liquidation heatmaps are model estimates, not observed orders.", "FlowMap, Binance ve Bybit'in herkese açık piyasa verilerini gösterir. Likidasyon ısı haritaları model tahminidir, gözlenmiş emirler değildir."), color = Fm.textDim)
+                Text(tr("It is not investment advice, is not a broker and cannot place trades. Data can be delayed or incomplete.", "Yatırım tavsiyesi değildir; FlowMap aracı kurum değildir ve işlem yapamaz. Veriler gecikmeli ya da eksik olabilir."), color = Fm.yellow)
                 Spacer(Modifier.height(2.dp))
             }
         },
-        confirmButton = { TextButton(onClick = onAccept) { Text("I understand", color = Fm.cyan, fontWeight = FontWeight.Bold) } },
+        confirmButton = { TextButton(onClick = onAccept) { Text(tr("I understand", "Anladım"), color = Fm.cyan, fontWeight = FontWeight.Bold) } },
     )
 }

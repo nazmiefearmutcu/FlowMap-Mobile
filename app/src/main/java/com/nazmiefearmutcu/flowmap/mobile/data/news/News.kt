@@ -14,12 +14,15 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.sqrt
 
-enum class NewsCategory(val label: String) {
+enum class NewsCategory(private val labelEn: String) {
     CRYPTO("Crypto"),
     MARKETS("Markets"),
     ECONOMY("Economy"),
     CENTRAL_BANKS("Central banks"),
-    REGULATION("Regulation"),
+    REGULATION("Regulation");
+
+
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { CRYPTO -> "Kripto"; MARKETS -> "Piyasalar"; ECONOMY -> "Ekonomi"; CENTRAL_BANKS -> "Merkez bankaları"; REGULATION -> "Düzenleme" })
 }
 
 /** Publisher tier, from the Awareness registry: 1 official + top wires, 2 major financial press, 3 quality specialist. */

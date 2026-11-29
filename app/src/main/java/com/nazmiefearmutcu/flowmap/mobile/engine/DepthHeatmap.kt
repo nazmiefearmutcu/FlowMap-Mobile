@@ -3,7 +3,11 @@ package com.nazmiefearmutcu.flowmap.mobile.engine
 import com.nazmiefearmutcu.flowmap.mobile.core.Fmt
 import kotlin.math.floor
 
-enum class DepthMode(val label: String) { TOTAL("Total"), BIDS("Bids"), ASKS("Asks") }
+enum class DepthMode(private val labelEn: String) { TOTAL("Total"), BIDS("Bids"), ASKS("Asks");
+
+
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { TOTAL -> "Toplam"; BIDS -> "Alışlar"; ASKS -> "Satışlar" })
+}
 
 /** Trades accumulated between two depth samples. */
 class TradeAccumulator {
@@ -13,12 +17,15 @@ class TradeAccumulator {
     var sellPq = 0.0
     var buyQty = 0.0
     var sellQty = 0.0
+    /** Price of the most recent trade in this interval (NaN when none). */
+    var lastPrice = Double.NaN
 
     fun add(price: Double, qty: Double, buy: Boolean) {
         if (buy) { buyUsd += price * qty; buyPq += price * qty; buyQty += qty } else { sellUsd += price * qty; sellPq += price * qty; sellQty += qty }
+        lastPrice = price
     }
 
-    fun reset() { buyUsd = 0.0; sellUsd = 0.0; buyPq = 0.0; sellPq = 0.0; buyQty = 0.0; sellQty = 0.0 }
+    fun reset() { buyUsd = 0.0; sellUsd = 0.0; buyPq = 0.0; sellPq = 0.0; buyQty = 0.0; sellQty = 0.0; lastPrice = Double.NaN }
 }
 
 /**
@@ -49,6 +56,8 @@ class DepthHeatmap(val capacity: Int = 3000, val windowRows: Int = 600) : HeatFi
     private val buyVwap = DoubleArray(slots) { Double.NaN }
     private val sellVwap = DoubleArray(slots) { Double.NaN }
     private val cvd = DoubleArray(slots)
+    /** Traded price at the end of each column (last trade, or the mid when nothing traded). */
+    private val closePrice = DoubleArray(slots) { Double.NaN }
     @Volatile private var start = 0
     @Volatile private var count = 0
     /** Lowest and highest column anchor currently in the ring (the field's vertical extent). */
@@ -100,6 +109,7 @@ class DepthHeatmap(val capacity: Int = 3000, val windowRows: Int = 600) : HeatFi
     fun buyVwapAt(c: Int) = buyVwap[phys(c)]
     fun sellVwapAt(c: Int) = sellVwap[phys(c)]
     fun cvdAt(c: Int) = cvd[phys(c)]
+    fun closeAt(c: Int) = closePrice[phys(c)]
 
     /**
      * Chooses a bin of roughly two basis points and centres the window on [mid]: 600 rows span
@@ -150,6 +160,7 @@ class DepthHeatmap(val capacity: Int = 3000, val windowRows: Int = 600) : HeatFi
         sellUsd[slot] = trades.sellUsd
         buyVwap[slot] = if (trades.buyQty > 0) trades.buyPq / trades.buyQty else Double.NaN
         sellVwap[slot] = if (trades.sellQty > 0) trades.sellPq / trades.sellQty else Double.NaN
+        closePrice[slot] = if (!trades.lastPrice.isNaN()) trades.lastPrice else mid
         runningCvd += trades.buyUsd - trades.sellUsd
         cvd[slot] = runningCvd
         cvdMin = minOf(cvdMin, runningCvd)

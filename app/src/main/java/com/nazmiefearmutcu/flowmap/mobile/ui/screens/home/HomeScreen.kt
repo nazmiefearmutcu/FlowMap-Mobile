@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -38,7 +39,7 @@ import com.nazmiefearmutcu.flowmap.mobile.ui.components.TopTabs
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.liq.LiqMapScreen
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 
-private val homeTabs = listOf("Overview", "Liq Map", "Liq Data", "Longs/Shorts", "Funding")
+private val homeTabs get() = listOf(tr("Overview", "Genel bakış"), tr("Liq Map", "Liq Haritası"), tr("Liq Data", "Liq Verisi"), tr("Longs/Shorts", "Long/Short"), tr("Funding", "Fonlama"))
 
 /** Home: the analytics hub with top tabs, laid out like the reference screen. */
 @Composable
@@ -58,7 +59,7 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
                 ) {
                     Icon(Icons.Default.Search, null, tint = Fm.text)
                     Spacer(Modifier.width(10.dp))
-                    Text("Search Assets", color = Fm.textDim, fontSize = 16.sp, textDecoration = TextDecoration.Underline)
+                    Text(tr("Search Assets", "Varlık ara"), color = Fm.textDim, fontSize = 16.sp, textDecoration = TextDecoration.Underline)
                 }
                 Spacer(Modifier.width(8.dp))
                 DropdownChip(venue.short, Venue.entries, { it.label }, AppGraph.settings::setVenue)
@@ -66,7 +67,7 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
             TopTabs(homeTabs, tab, onTab, Modifier.padding(top = 4.dp, bottom = 6.dp))
             if (blocked.isNotEmpty()) {
                 ErrorBanner(
-                    "${blocked.joinToString { it.short }} is not available in your region; using ${blocked.first().other.short} instead.",
+                    tr("${blocked.joinToString { it.short }} is not available in your region; using ${blocked.first().other.short} instead.", "${blocked.joinToString { it.short }} bölgende kullanılamıyor; yerine ${blocked.first().other.short} kullanılıyor."),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
@@ -81,5 +82,6 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
             }
         }
     }
-    if (picker) SymbolPickerSheet(onDismiss = { picker = false }, onPick = { AppGraph.settings.setSymbol(it); picker = false })
+    // The top search opens the picked coin's chart (onOpenChart also selects the symbol everywhere).
+    if (picker) SymbolPickerSheet(onDismiss = { picker = false }, onPick = { picker = false; onOpenChart(it) }, stocks = true)
 }

@@ -49,6 +49,13 @@ class BinanceFutures : MarketApi {
         BinanceParse.tickers(t24.await(), prem.await())
     }
 
+    override suspend fun ticker(symbol: String): Ticker = coroutineScope {
+        val t24 = async { Http.get("$base/fapi/v1/ticker/24hr?symbol=$symbol") }
+        val prem = async { Http.get("$base/fapi/v1/premiumIndex?symbol=$symbol") }
+        val oi = async { runCatching { Http.get("$base/fapi/v1/openInterest?symbol=$symbol") }.getOrNull() }
+        BinanceParse.ticker(t24.await(), prem.await(), oi.await())
+    }
+
     override suspend fun fundingHistory(symbol: String, limit: Int): List<FundingPoint> =
         BinanceParse.funding(Http.get("$base/fapi/v1/fundingRate?symbol=$symbol&limit=$limit"))
 
@@ -76,6 +83,18 @@ class BinanceFutures : MarketApi {
 
 /** Pure parsers, unit-tested against recorded payloads. */
 object BinanceParse {
+    /** Perpetuals whose underlying is not a coin (stocks, commodities, indices): symbol → underlyingType. */
+    fun nonCoinUnderlyings(exchangeInfo: String): Map<String, String> {
+        val arr = JSONObject(exchangeInfo).getJSONArray("symbols")
+        val out = HashMap<String, String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val type = o.optString("underlyingType")
+            if (type.isNotEmpty() && type != "COIN") out[o.getString("symbol")] = type
+        }
+        return out
+    }
+
     fun klines(body: String): List<Candle> {
         val arr = JSONArray(body)
         return List(arr.length()) { i ->
@@ -125,6 +144,29 @@ object BinanceParse {
             )
         }
         return out
+    }
+
+    fun ticker(t24Body: String, premiumBody: String, oiBody: String?): Ticker {
+        val o = JSONObject(t24Body)
+        val p = JSONObject(premiumBody)
+        val mark = p.optString("markPrice").toDoubleOrNull() ?: Double.NaN
+        val oiQty = oiBody?.let { JSONObject(it).optString("openInterest").toDoubleOrNull() } ?: Double.NaN
+        return Ticker(
+            venue = Venue.BINANCE,
+            symbol = o.getString("symbol"),
+            last = o.optString("lastPrice").toDoubleOrNull() ?: Double.NaN,
+            changePct = o.optString("priceChangePercent").toDoubleOrNull() ?: 0.0,
+            quoteVolume = o.optString("quoteVolume").toDoubleOrNull() ?: 0.0,
+            high = o.optString("highPrice").toDoubleOrNull() ?: 0.0,
+            low = o.optString("lowPrice").toDoubleOrNull() ?: 0.0,
+            fundingRate = p.optString("lastFundingRate").toDoubleOrNull() ?: Double.NaN,
+            nextFundingMs = p.optLong("nextFundingTime"),
+            openInterestUsd = if (oiQty.isNaN() || mark.isNaN()) Double.NaN else oiQty * mark,
+            markPrice = mark,
+            indexPrice = p.optString("indexPrice").toDoubleOrNull() ?: Double.NaN,
+            baseVolume = o.optString("volume").toDoubleOrNull() ?: Double.NaN,
+            open24h = o.optString("openPrice").toDoubleOrNull() ?: Double.NaN,
+        )
     }
 
     fun funding(body: String): List<FundingPoint> {

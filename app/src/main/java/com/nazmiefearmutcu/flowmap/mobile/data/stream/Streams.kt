@@ -152,6 +152,10 @@ object BinanceStreams {
         return merge(depth, trades)
     }
 
+    /** Live candles of one interval (Binance interval code, e.g. "2h"). */
+    fun klines(symbol: String, code: String): Flow<StreamEvent> =
+        webSocketFlow("$BASE/market/stream?streams=${symbol.lowercase()}@kline_$code", silenceMs = 10 * 60_000L, parse = ::parseCombined)
+
     /** Liquidations can pause for minutes in a calm market, so the silence limit is generous. */
     fun allLiquidations(): Flow<StreamEvent> = webSocketFlow("$BASE/market/ws/!forceOrder@arr", silenceMs = 15 * 60_000L, parse = ::parseCombined)
 
@@ -210,6 +214,10 @@ object BybitStreams {
 
     fun market(symbol: String): Flow<StreamEvent> =
         webSocketFlow(URL, listOf(sub(listOf("orderbook.200.$symbol", "publicTrade.$symbol", "kline.1.$symbol"))), PING, 60_000L, ::parse)
+
+    /** Live candles of one interval (Bybit interval code, e.g. "120"). */
+    fun klines(symbol: String, code: String): Flow<StreamEvent> =
+        webSocketFlow(URL, listOf(sub(listOf("kline.$code.$symbol"))), PING, 90_000L, ::parse)
 
     fun liquidations(symbols: List<String>): Flow<StreamEvent> =
         // One topic per request: a single unknown symbol would make Bybit reject a whole batch.

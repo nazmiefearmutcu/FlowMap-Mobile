@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.liq
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -94,6 +95,7 @@ import kotlin.math.roundToInt
 fun LiqMapScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
     val vm: LiqMapViewModel = viewModel { LiqMapViewModel() }
     val ui by vm.ui.collectAsState()
+    val live by vm.live.collectAsState()
     val settings = AppGraph.settings
     val palette by settings.palette.collectAsState()
     val threshold by settings.threshold.collectAsState()
@@ -104,9 +106,9 @@ fun LiqMapScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         if (!fullscreen) {
-            PillTabs(listOf("Liq Heatmap", "Liq Map"), sub, { sub = it }, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            PillTabs(listOf(tr("Liq Heatmap", "Liq Isı Haritası"), tr("Liq Map", "Liq Haritası")), sub, { sub = it }, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Segmented(listOf("Pair", "Symbol"), ui.scope.ordinal, { vm.setScope(Scope.entries[it]) }, Modifier.weight(1f))
+                Segmented(listOf(tr("Pair", "Parite"), tr("Symbol", "Sembol")), ui.scope.ordinal, { vm.setScope(Scope.entries[it]) }, Modifier.weight(1f))
                 DropdownChip(ui.model.label, LiqModel.entries, { it.label }, vm::setModel, Modifier.weight(1f), optionDetail = { it.summary })
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -115,7 +117,7 @@ fun LiqMapScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
                     leading = { PaletteSwatch(palette, Modifier.padding(end = 0.dp)); Spacer(Modifier.width(8.dp)) },
                 )
                 Spacer(Modifier.width(12.dp))
-                Text("Liquidity Threshold = ${String.format(java.util.Locale.US, "%.2f", threshold)}", color = Fm.text, fontSize = 13.sp, style = Fm.num)
+                Text(tr("Liquidity Threshold = ${String.format(java.util.Locale.US, "%.2f", threshold)}", "Likidite eşiği = ${String.format(java.util.Locale.US, "%.2f", threshold)}"), color = Fm.text, fontSize = 13.sp, style = Fm.num)
                 Slider(
                     value = threshold, onValueChange = settings::previewThreshold, onValueChangeFinished = settings::commitThreshold, valueRange = 0.05f..1f,
                     colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF2F6BFF), inactiveTrackColor = Fm.surfaceTop),
@@ -134,27 +136,28 @@ fun LiqMapScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
                     color = Fm.text, fontSize = 17.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).clickable { picker = true }.padding(vertical = 6.dp),
                 )
-                IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, "Refresh", tint = Fm.text) }
-                IconButton(onClick = { picker = true }) { Icon(Icons.Default.Search, "Search symbol", tint = Fm.text) }
-                DropdownChip(ui.range.label, TimeRange.entries, { it.label }, vm::setRange)
+                IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, tr("Refresh", "Yenile"), tint = Fm.text) }
+                IconButton(onClick = { picker = true }) { Icon(Icons.Default.Search, tr("Search symbol", "Sembol ara"), tint = Fm.text) }
+                // The candle size is shown with the range so it is never a mystery.
+                DropdownChip("${ui.range.label} · ${ui.range.interval.label}", TimeRange.entries, { tr("${it.label} · ${it.interval.label} candles", "${it.label} · ${it.interval.label} mumlar") }, vm::setRange)
             }
         }
         ui.error?.let { ErrorBanner(it, onRetry = { vm.reload() }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val h = ui.heatmap
             if (h != null) {
-                if (sub == 0) LiqHeatmapChart(h, ui.heatmapKey, palette, threshold, style, haptics)
+                if (sub == 0) LiqHeatmapChart(h, ui.heatmapKey, palette, threshold, style, haptics, live)
                 else LiqMapBarsChart(h, ui.heatmapKey, haptics)
                 Row(Modifier.align(Alignment.TopStart).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Say how far back open interest reaches; earlier candles use the volume share.
                     val partialOi = h.usedOpenInterest && h.oiCoverageFrom > h.colTime(0) + h.colDurationMs
-                    val oiLabel = "OI ${ui.oiVenues.joinToString("+") { it.short }}" + if (partialOi) " from ${Fmt.axisTime(h.oiCoverageFrom, 100L * 86_400_000L)}" else ""
-                    ProvenanceBadge(Provenance.ESTIMATE, extra = if (h.usedOpenInterest) oiLabel else "volume only")
+                    val oiLabel = "OI ${ui.oiVenues.joinToString("+") { it.short }}" + if (partialOi) tr(" from ${Fmt.axisTime(h.oiCoverageFrom, 100L * 86_400_000L)}", " ${Fmt.axisTime(h.oiCoverageFrom, 100L * 86_400_000L)} itibarıyla") else ""
+                    ProvenanceBadge(Provenance.ESTIMATE, extra = if (h.usedOpenInterest) oiLabel else tr("volume only", "yalnızca hacim"))
                 }
             }
             if (ui.loading) CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Fm.cyan)
             IconButton(onClick = { onFullscreen(!fullscreen) }, modifier = Modifier.align(Alignment.TopEnd).padding(end = 58.dp)) {
-                Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Full screen", tint = Fm.text.copy(alpha = 0.8f))
+                Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, tr("Full screen", "Tam ekran"), tint = Fm.text.copy(alpha = 0.8f))
             }
         }
     }
@@ -181,7 +184,18 @@ private fun fitHeatmap(vp: ChartViewport, h: LiqHeatmap) {
 }
 
 @Composable
-private fun LiqHeatmapChart(h: LiqHeatmap, fitKey: String, palette: HeatPalette, threshold: Float, style: ChartStyle, haptics: Boolean) {
+private fun LiqHeatmapChart(h: LiqHeatmap, fitKey: String, palette: HeatPalette, threshold: Float, style: ChartStyle, haptics: Boolean, live: com.nazmiefearmutcu.flowmap.mobile.data.Candle?) {
+    // The forming candle streams in live; the estimate itself refreshes every 2 minutes.
+    val candles = remember(h, live) {
+        val cs = h.candles
+        when {
+            live == null || cs.isEmpty() -> cs
+            live.t == cs.last().t -> cs.dropLast(1) + live
+            live.t > cs.last().t -> cs + live
+            else -> cs
+        }
+    }
+    val lastPrice = live?.c ?: h.lastPrice
     // A new market, venue scope or range gets a fresh viewport (and so a fresh fit); a refresh or a
     // model change of the same market keeps the user's zoom.
     val vp = remember(fitKey) { ChartViewport() }
@@ -210,6 +224,7 @@ private fun LiqHeatmapChart(h: LiqHeatmap, fitKey: String, palette: HeatPalette,
         haptics = haptics,
         onReset = { fitHeatmap(vp, h) },
         onAutoFitY = { fitVisiblePrice() },
+        liveTag = if (lastPrice.isNaN()) null else lastPrice to com.nazmiefearmutcu.flowmap.mobile.ui.screens.chart.priceFlash(lastPrice, Fm.yellow),
         tooltipAt = { t, p ->
             val c = h.colAt(t.toLong())
             val r = h.rowAt(p)
@@ -217,13 +232,13 @@ private fun LiqHeatmapChart(h: LiqHeatmap, fitKey: String, palette: HeatPalette,
             if (c < 0 || c >= h.cols || t >= h.colTime(c) + h.colDurationMs || r < 0 || r >= h.rows) null
             else Tooltip(
                 Fmt.dateTime(h.colTime(c)),
-                listOf(TipLine("Price:", Fmt.price(p)), TipLine("Liquidation Leverage:", Fmt.compact(h.value(c, r).toDouble()))),
+                listOf(TipLine(tr("Price:", "Fiyat:"), Fmt.price(p)), TipLine(tr("Liquidation Leverage:", "Likidasyon kaldıracı:"), Fmt.compact(h.value(c, r).toDouble()))),
             )
         },
         drawPlot = { s ->
             with(rasterizer) { drawField(h, vp, palette, threshold, smooth = style == ChartStyle.SMOOTH, dataKey = h, gamma = 1.7) }
-            drawCandles(vp, h.candles, h.colDurationMs, up = Color(0xFF26C281), down = Color(0xFFE5484D))
-            drawLastPrice(vp, h.lastPrice, Fm.yellow)
+            drawCandles(vp, candles, h.colDurationMs)
+            drawLastPrice(vp, lastPrice, Fm.yellow)
             // Faint brand watermark, bottom-left.
             with(PixelLogo) { drawLogo(Offset(14.dp.toPx(), s.height - 52.dp.toPx()), 2.4.dp.toPx(), alpha = 0.22f) }
         },
@@ -275,8 +290,8 @@ private fun LiqMapBarsChart(h: LiqHeatmap, viewKey: String, haptics: Boolean) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            Text("Cum. long", color = Fm.sell, fontSize = 12.sp)
-            Text("Cum. short", color = Fm.buy, fontSize = 12.sp)
+            Text(tr("Cum. long", "Kümülatif long"), color = Fm.sell, fontSize = 12.sp)
+            Text(tr("Cum. short", "Kümülatif short"), color = Fm.buy, fontSize = 12.sp)
         }
         Box(
             Modifier.weight(1f).fillMaxWidth().clipToBounds()
@@ -338,7 +353,7 @@ private fun LiqMapBarsChart(h: LiqHeatmap, viewKey: String, haptics: Boolean) {
                         x += w
                     }
                     // Clipped bar: a white end cap says "larger than the scale"; the tooltip has the value.
-                    if (bars.total(b) / maxTotal * 0.92 > 1.0) drawRect(Color.White, Offset(plotW - 4f, yTop + 1f), Size(4f, max(1f, bh - 2f)))
+                    if (bars.total(b) / maxTotal * 0.92 > 1.0) drawRect(Fm.ink, Offset(plotW - 4f, yTop + 1f), Size(4f, max(1f, bh - 2f)))
                 }
                 val lp = Path()
                 val sp = Path()
@@ -363,16 +378,16 @@ private fun LiqMapBarsChart(h: LiqHeatmap, viewKey: String, haptics: Boolean) {
                     val y = yOf(p)
                     val l = measurer.measure(Fmt.axisPrice(p, step), labelStyle)
                     if (y > l.size.height && y < size.height - l.size.height) drawText(l, topLeft = Offset(plotW + 6.dp.toPx(), y - l.size.height / 2))
-                    drawLine(Color.White.copy(alpha = 0.05f), Offset(0f, y), Offset(plotW, y))
+                    drawLine(Fm.grid, Offset(0f, y), Offset(plotW, y))
                     p += step
                 }
-                val tag = measurer.measure(Fmt.price(price), labelStyle.copy(color = Fm.bg, fontWeight = FontWeight.Bold))
+                val tag = measurer.measure(Fmt.price(price), labelStyle.copy(color = com.nazmiefearmutcu.flowmap.mobile.ui.chart.onColor(Fm.yellow), fontWeight = FontWeight.Bold))
                 drawRect(Fm.yellow, Offset(plotW, py - tag.size.height / 2 - 3), Size(axisW, tag.size.height + 6f))
                 drawText(tag, topLeft = Offset(plotW + 4.dp.toPx(), py - tag.size.height / 2))
             }
             selected?.let { b ->
                 Column(
-                    Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 70.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF0101626))
+                    Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 70.dp).clip(RoundedCornerShape(8.dp)).background(Fm.tooltipBg)
                         .padding(12.dp),
                 ) {
                     Text("${Fmt.price(bars.bucketLow(b))} – ${Fmt.price(bars.bucketHigh(b))}", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 13.sp, style = Fm.num)
@@ -380,12 +395,12 @@ private fun LiqMapBarsChart(h: LiqHeatmap, viewKey: String, haptics: Boolean) {
                         val v = bars.longs[t][b] + bars.shorts[t][b]
                         if (v > 0) Text("${tier.leverage}x  ${Fmt.usd(v)}", color = Fm.tierColors[t % Fm.tierColors.size], fontSize = 12.sp, style = Fm.num)
                     }
-                    if (bars.cumulativeLong[b] > 0) Text("Cum. long liq.  ${Fmt.usd(bars.cumulativeLong[b])}", color = Fm.sell, fontSize = 12.sp, style = Fm.num)
-                    if (bars.cumulativeShort[b] > 0) Text("Cum. short liq.  ${Fmt.usd(bars.cumulativeShort[b])}", color = Fm.buy, fontSize = 12.sp, style = Fm.num)
+                    if (bars.cumulativeLong[b] > 0) Text(tr("Cum. long liq.  ${Fmt.usd(bars.cumulativeLong[b])}", "Kümülatif long liq.  ${Fmt.usd(bars.cumulativeLong[b])}"), color = Fm.sell, fontSize = 12.sp, style = Fm.num)
+                    if (bars.cumulativeShort[b] > 0) Text(tr("Cum. short liq.  ${Fmt.usd(bars.cumulativeShort[b])}", "Kümülatif short liq.  ${Fmt.usd(bars.cumulativeShort[b])}"), color = Fm.buy, fontSize = 12.sp, style = Fm.num)
                 }
             }
             Text(
-                "Drag to move · pinch to zoom · tap a bar",
+                tr("Drag to move · pinch to zoom · tap a bar", "Taşımak için sürükle · yakınlaştırmak için kıstır · bir çubuğa dokun"),
                 color = Fm.textFaint, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
             )

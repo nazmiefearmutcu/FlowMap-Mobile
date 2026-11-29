@@ -44,10 +44,10 @@ android {
         applicationId = "com.nazmiefearmutcu.flowmap.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
-        // English only for the first release; keeps other locales out of the APK.
-        androidResources.localeFilters += listOf("en")
+        versionCode = 4
+        versionName = "1.1.0"
+        // English and Turkish; keeps other locales of the libraries out of the APK.
+        androidResources.localeFilters += listOf("en", "tr")
     }
 
     buildTypes {
@@ -96,6 +96,7 @@ dependencies {
     implementation(libs.compose.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.androidx.work)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

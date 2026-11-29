@@ -17,6 +17,15 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
 
+/** A one-finger gesture taken over by the chart's content (moving a drawing, placing a point). */
+interface DragClaim {
+    fun onMove(p: Offset)
+    /** [moved] is false for a tap. */
+    fun onEnd(moved: Boolean)
+    /** A second finger landed: undo whatever the claim changed. */
+    fun onCancel() {}
+}
+
 /** Callbacks raised by [chartGestures]. Positions are in plot pixels. */
 class ChartGestureCallbacks(
     val onTap: (Offset) -> Unit,
@@ -25,6 +34,10 @@ class ChartGestureCallbacks(
     val onScrub: (Offset) -> Unit,
     val onScrubEnd: () -> Unit,
     val onInteraction: () -> Unit = {},
+    /** Offered every touch-down first; a non-null claim handles the whole one-finger gesture. */
+    val claim: ((Offset) -> DragClaim?)? = null,
+    /** Called after any pan or zoom (used to load older history near the left edge). */
+    val onViewChanged: () -> Unit = {},
 )
 
 /**
@@ -133,14 +146,46 @@ internal class PinchGate {
  *  - long-press then drag: scrub the crosshair;
  *  - double-tap: reset the view.
  */
-fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: ChartGestureCallbacks): Modifier =
-    pointerInput(viewport) {
+fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: ChartGestureCallbacks, lockY: Boolean = false): Modifier =
+    pointerInput(viewport, lockY) {
         var flingJob: Job? = null
         var lastTapTime = 0L
         var lastTapPos = Offset.Zero
+        fun pan(dx: Float, dy: Float) { viewport.pan(dx, if (lockY) 0f else dy); cb.onViewChanged() }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             flingJob?.cancel()
+            val claimed = cb.claim?.invoke(down.position)
+            if (claimed != null) {
+                down.consume()
+                var moved = false
+                var cancelled = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val pressed = ev.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (pressed.size > 1) { cancelled = true; claimed.onCancel(); break }
+                    val ch = pressed[0]
+                    if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                    if (moved) claimed.onMove(ch.position)
+                    ch.consume()
+                }
+                if (cancelled) {
+                    // Finish the gesture as a plain two-finger pan so the second finger still works.
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val pressed = ev.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2) {
+                            val (pc, _, _) = spans(pressed.map { it.previousPosition })
+                            val (cc, _, _) = spans(pressed.map { it.position })
+                            pan((cc - pc).x, (cc - pc).y)
+                        }
+                        ev.changes.forEach { it.consume() }
+                    }
+                } else claimed.onEnd(moved)
+                return@awaitEachGesture
+            }
             cb.onInteraction()
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)
@@ -190,7 +235,7 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
                 else -> {
                     // Pan / pinch until every finger lifts. Small drift must not silently switch off
                     // price auto-fit or LIVE follow: each unlocks only after a deliberate movement.
-                    val gate = PanGate(viewport.autoY, viewport.follow)
+                    val gate = PanGate(viewport.autoY || lockY, viewport.follow)
                     val pinch = PinchGate()
                     var lastCount = 0
                     var lastSingle = true
@@ -204,10 +249,11 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
                             val (cc, csx, csy) = spans(pressed.map { it.position })
                             if (pressed.size != lastCount) pinch.reset(csx, csy)
                             lastCount = pressed.size
-                            val pan = gate.filter(cc - pc)
-                            viewport.pan(pan.x, pan.y)
+                            val pv = gate.filter(cc - pc)
+                            pan(pv.x, pv.y)
                             val (fx, fy) = pinch.factors(csx, csy)
-                            if (fx != 1f || fy != 1f) viewport.zoom(fx, fy, cc.x, cc.y)
+                            val fyy = if (lockY) 1f else fy
+                            if (fx != 1f || fyy != 1f) { viewport.zoom(fx, fyy, cc.x, cc.y); cb.onViewChanged() }
                             tracker.resetTracking()
                             lastSingle = false
                         } else {
@@ -215,7 +261,7 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
                             val ch = pressed[0]
                             val d = gate.filter(ch.positionChange())
                             if (!lastSingle) tracker.resetTracking()
-                            viewport.pan(d.x, d.y)
+                            pan(d.x, d.y)
                             tracker.addPosition(ch.uptimeMillis, ch.position)
                             lastSingle = true
                         }
@@ -232,7 +278,7 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
                                     val now = withFrameNanos { it }
                                     val dt = (now - last) / 1e9f
                                     last = now
-                                    viewport.pan(vx * dt, vy * dt)
+                                    pan(vx * dt, vy * dt)
                                     val k = exp(-dt * 4.2f)
                                     vx *= k; vy *= k
                                 }

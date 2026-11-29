@@ -1,5 +1,9 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPanelHeight
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.DragHandle
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.ResizableBox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,7 +67,7 @@ private data class FundingRow(val symbol: String, val binance: Ticker?, val bybi
     val volume: Double get() = (binance?.quoteVolume ?: 0.0) + (bybit?.quoteVolume ?: 0.0)
 }
 
-private val sorts = listOf("Volume", "Highest", "Lowest", "Extreme")
+private val sorts get() = listOf(tr("Volume", "Hacim"), tr("Highest", "En yüksek"), tr("Lowest", "En düşük"), tr("Extreme", "Uç değer"))
 
 /** Funding rates of both venues side by side, plus funding and open-interest history per symbol. */
 @Composable
@@ -86,7 +90,7 @@ fun FundingScreen() {
                     val bm = b.await().associateBy { it.symbol }
                     val ym = y.await().associateBy { it.symbol }
                     rows = (bm.keys + ym.keys).map { FundingRow(it, bm[it], ym[it]) }
-                    error = if (bm.isEmpty() && ym.isEmpty()) "Funding rates unavailable." else null
+                    error = if (bm.isEmpty() && ym.isEmpty()) tr("Funding rates unavailable.", "Fonlama oranları alınamadı.") else null
                 }
             } catch (e: Exception) {
                 error = e.userMessage()
@@ -122,39 +126,43 @@ fun FundingScreen() {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("$symbol funding", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Text(tr("$symbol funding", "$symbol fonlaması"), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                         ProvenanceBadge(Provenance.REST)
                     }
-                    Text("Per funding interval · last 90 settlements", color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Per funding interval · last 90 settlements", "Fonlama aralığı başına · son 90 ödeme"), color = Fm.textDim, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
+                    val barsH = rememberPanelHeight("funding.bars", 48.dp, 32.dp, 220.dp)
                     Venue.entries.forEach { v ->
                         val pts = history[v].orEmpty()
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                             Text(v.short, color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.width(64.dp))
                             if (pts.isEmpty()) Text("—", color = Fm.textFaint, modifier = Modifier.weight(1f))
-                            else FundingBars(pts, Modifier.weight(1f).height(48.dp))
+                            else FundingBars(pts, Modifier.weight(1f).height(barsH.value))
                             Text(pts.lastOrNull()?.let { Fmt.funding(it.rate) } ?: "", color = fundingColor(pts.lastOrNull()?.rate ?: 0.0), fontSize = 13.sp, style = Fm.num, textAlign = TextAlign.End, modifier = Modifier.width(84.dp))
                         }
                     }
+                    DragHandle(onDrag = barsH::drag, onDragEnd = barsH::save, onDoubleTap = barsH::reset, height = 16.dp, line = false)
                     if (oi.size > 2) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Open interest · 14 d", color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(tr("Open interest · 14 d", "Açık pozisyon · 14 gün"), color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             Text(Fmt.usd(oi.last().usd), color = Fm.cyan, fontWeight = FontWeight.Bold, style = Fm.num)
                         }
-                        Sparkline(oi.map { it.usd }, Fm.cyan, Modifier.fillMaxWidth().height(70.dp).padding(top = 6.dp))
+                        ResizableBox("funding.oi", 70.dp, Modifier.fillMaxWidth().padding(top = 6.dp), minHeight = 40.dp, maxHeight = 400.dp) {
+                            Sparkline(oi.map { it.usd }, Fm.cyan, Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("All perpetuals", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text(tr("All perpetuals", "Tüm vadeliler"), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
             }
             FilterChipRow(sorts, setOf(sort), { sort = it }, Modifier.padding(horizontal = 12.dp))
             error?.let { ErrorBanner(it, modifier = Modifier.padding(12.dp)) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Symbol", color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(tr("Symbol", "Sembol"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text("Binance", color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(92.dp))
                 Text("Bybit", color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(92.dp))
             }

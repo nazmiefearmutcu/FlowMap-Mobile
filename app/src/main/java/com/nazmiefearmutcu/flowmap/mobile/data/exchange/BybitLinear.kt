@@ -58,6 +58,11 @@ class BybitLinear : MarketApi {
     override suspend fun tickers(): List<Ticker> =
         BybitParse.tickers(result("$base/v5/market/tickers?category=linear").getJSONArray("list"))
 
+    override suspend fun ticker(symbol: String): Ticker {
+        val list = result("$base/v5/market/tickers?category=linear&symbol=$symbol").getJSONArray("list")
+        return BybitParse.tickers(list).firstOrNull() ?: throw HttpError(404, symbol, "Unknown symbol")
+    }
+
     override suspend fun fundingHistory(symbol: String, limit: Int): List<FundingPoint> {
         val list = result("$base/v5/market/funding/history?category=linear&symbol=$symbol&limit=${limit.coerceAtMost(200)}").getJSONArray("list")
         return List(list.length()) { i ->
@@ -127,6 +132,10 @@ object BybitParse {
                 fundingRate = o.optString("fundingRate").toDoubleOrNull() ?: Double.NaN,
                 nextFundingMs = o.optString("nextFundingTime").toLongOrNull() ?: 0L,
                 openInterestUsd = o.optString("openInterestValue").toDoubleOrNull() ?: Double.NaN,
+                markPrice = o.optString("markPrice").toDoubleOrNull() ?: Double.NaN,
+                indexPrice = o.optString("indexPrice").toDoubleOrNull() ?: Double.NaN,
+                baseVolume = o.optString("volume24h").toDoubleOrNull() ?: Double.NaN,
+                open24h = o.optString("prevPrice24h").toDoubleOrNull() ?: Double.NaN,
             )
         }
         return out

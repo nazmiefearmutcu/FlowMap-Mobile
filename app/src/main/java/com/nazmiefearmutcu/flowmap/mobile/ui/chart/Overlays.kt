@@ -121,22 +121,55 @@ fun DrawScope.drawLastPrice(vp: ChartViewport, price: Double, color: Color) {
 }
 
 /**
- * Close-price line from 1-minute candles. Inside the live recording ([liveFrom] onwards) the best
- * bid/offer already traces price, so the line stops there to avoid two competing price traces.
+ * The price line, continuous up to this moment: candle closes before the live recording, then the
+ * last traded price of every recorded second, then a dot at the latest trade at the right edge.
+ * Breaks are left open at recording gaps.
  */
-fun DrawScope.drawPriceLine(vp: ChartViewport, candles: List<Candle>, liveFrom: Long, color: Color = Color.White) {
-    if (candles.size < 2) return
-    val from = max(0, candles.lowerBound((vp.xMin - 120_000).toLong()))
+fun DrawScope.drawPriceLine(
+    vp: ChartViewport,
+    candles: List<Candle>,
+    intervalMs: Long,
+    depth: DepthHeatmap?,
+    livePrice: Double,
+    now: Long,
+    color: Color = Color.White,
+) {
     val path = Path()
     var started = false
-    for (i in from until candles.size) {
-        val c = candles[i]
-        if (c.t > vp.xMax + 60_000) break
-        if (c.t + 60_000L > liveFrom) break
-        val x = vp.xToPx(c.t + 60_000.0)
-        val y = vp.yToPx(c.c)
-        if (!started) { path.moveTo(vp.xToPx(c.t.toDouble()), vp.yToPx(c.o)); started = true }
-        path.lineTo(x, y)
+    var lastX = Float.NaN
+    var lastY = Float.NaN
+    fun point(t: Double, p: Double) {
+        if (p.isNaN()) return
+        val x = vp.xToPx(t)
+        val y = vp.yToPx(p)
+        if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+        lastX = x; lastY = y
     }
+    val liveFrom = if (depth != null && depth.cols > 0) depth.colTime(0) else Long.MAX_VALUE
+    if (candles.isNotEmpty()) {
+        var i = max(0, candles.lowerBound((vp.xMin - 2 * intervalMs).toLong()))
+        if (i < candles.size) point(candles[i].t.toDouble(), candles[i].o)
+        while (i < candles.size) {
+            val c = candles[i]
+            if (c.t > vp.xMax + intervalMs || c.t + intervalMs > liveFrom) break
+            point((c.t + intervalMs).toDouble(), c.c)
+            i++
+        }
+    }
+    if (depth != null && depth.cols > 0) {
+        val c0 = max(0, depth.colAt(vp.xMin.toLong()) - 1)
+        for (c in c0 until depth.cols) {
+            val t = depth.colTime(c)
+            if (t > vp.xMax + depth.colDurationMs) break
+            if (c > c0 && depth.isGap(depth.colTime(c - 1), t)) { started = false }
+            point((t + depth.colDurationMs).toDouble(), depth.closeAt(c))
+        }
+    }
+    // Up to this moment at the latest traded price.
+    if (!livePrice.isNaN()) point(now.toDouble(), livePrice)
     drawPath(path, color.copy(alpha = 0.92f), style = Stroke(2.2f))
+    if (!lastX.isNaN()) {
+        drawCircle(color.copy(alpha = 0.35f), 7f, Offset(lastX, lastY))
+        drawCircle(color, 3.5f, Offset(lastX, lastY))
+    }
 }

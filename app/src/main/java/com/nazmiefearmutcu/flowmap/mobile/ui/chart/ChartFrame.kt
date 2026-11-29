@@ -50,13 +50,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazmiefearmutcu.flowmap.mobile.core.Fmt
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ChartInk
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** One tooltip row: label on the left, value on the right. */
-data class TipLine(val label: String, val value: String, val color: Color = Fm.text)
+data class TipLine(val label: String, val value: String, val color: Color = Color.Unspecified)
 
 class Tooltip(val title: String, val lines: List<TipLine>)
 
@@ -76,6 +78,8 @@ fun ChartFrame(
     onAutoFitY: () -> Unit = { viewport.autoY = true },
     tooltipAt: (time: Double, price: Double) -> Tooltip?,
     drawPlot: DrawScope.(plot: Size) -> Unit,
+    /** Latest price and its colour (up/down), tagged on the price axis; null for none. */
+    liveTag: Pair<Double, Color>? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -91,6 +95,7 @@ fun ChartFrame(
     val onResetNow by rememberUpdatedState(onReset)
     val onAutoFitNow by rememberUpdatedState(onAutoFitY)
     val hapticsNow by rememberUpdatedState(haptics)
+    val ink = ChartInk.forBackground(background)
 
     Row(modifier.background(background)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -116,8 +121,8 @@ fun ChartFrame(
                     viewport.plotH = size.height
                     clipRect { drawPlot(size) }
                     // Grid over the plot: the heatmap is opaque and would hide it.
-                    drawGrid(viewport)
-                    mark?.let { (t, p) -> drawCrosshair(Offset(viewport.xToPx(t), viewport.yToPx(p)), size) }
+                    drawGrid(viewport, ink.grid)
+                    mark?.let { (t, p) -> drawCrosshair(Offset(viewport.xToPx(t), viewport.yToPx(p)), size, ink.crosshair) }
                 }
                 overlay()
                 val m = mark
@@ -126,14 +131,14 @@ fun ChartFrame(
                     val c = Offset(viewport.xToPx(m.first), viewport.yToPx(m.second))
                     val onScreen = c.x in 0f..viewport.plotW && c.y in 0f..viewport.plotH
                     val tip = if (onScreen) tooltipAt(m.first, m.second) else null
-                    if (tip != null) TooltipBox(tip, c)
+                    if (tip != null) TooltipBox(tip, c, ink)
                 }
             }
             // Time axis
             Box(Modifier.fillMaxWidth().height(axisHeight).timeAxisGestures(viewport) { onResetNow() }) {
                 Canvas(Modifier.fillMaxSize()) {
                     viewport.revision
-                    drawTimeAxis(viewport, measurer, mark?.let { viewport.xToPx(it.first) })
+                    drawTimeAxis(viewport, measurer, mark?.let { viewport.xToPx(it.first) }, ink)
                 }
             }
         }
@@ -142,7 +147,7 @@ fun ChartFrame(
             Box(Modifier.weight(1f).fillMaxWidth().priceAxisGestures(viewport) { onAutoFitNow() }) {
                 Canvas(Modifier.fillMaxSize()) {
                     viewport.revision
-                    drawPriceAxis(viewport, measurer, mark?.let { viewport.yToPx(it.second) })
+                    drawPriceAxis(viewport, measurer, mark?.let { viewport.yToPx(it.second) }, liveTag, ink)
                 }
             }
             Spacer(Modifier.height(axisHeight))
@@ -150,8 +155,13 @@ fun ChartFrame(
     }
 }
 
-private val axisStyle = TextStyle(color = Fm.text, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
-private val gridColor = Color.White.copy(alpha = 0.07f)
+private val axisBase = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+
+/** Clamps to [0, max], tolerating a negative [max] (a canvas smaller than its label during layout). */
+fun Float.clampTo(max: Float): Float = coerceIn(0f, kotlin.math.max(0f, max))
+
+/** Readable text colour on a filled label of colour [c]. */
+fun onColor(c: Color): Color = if (c.luminance() > 0.45f) Color(0xFF0B0E15) else Color.White
 
 private fun priceTicks(vp: ChartViewport, count: Int = 6): Pair<Double, List<Double>> {
     val step = Fmt.niceStep(vp.ySpan / count)
@@ -170,7 +180,7 @@ private val timeSteps = longArrayOf(
 private fun timeTicks(vp: ChartViewport, count: Int = 4): List<Long> {
     val raw = vp.xSpan / count
     val step = timeSteps.firstOrNull { it >= raw } ?: timeSteps.last()
-    val tz = java.util.TimeZone.getDefault()
+    val tz = Fmt.timeZone
     val offset = if (step >= 86_400_000L) tz.getOffset(vp.xMin.toLong()).toLong() else 0L
     var t = (floor((vp.xMin + offset) / step) * step).toLong() - offset
     val out = ArrayList<Long>()
@@ -178,7 +188,7 @@ private fun timeTicks(vp: ChartViewport, count: Int = 4): List<Long> {
     return out
 }
 
-private fun DrawScope.drawGrid(vp: ChartViewport) {
+private fun DrawScope.drawGrid(vp: ChartViewport, gridColor: Color) {
     val (_, ticks) = priceTicks(vp)
     for (p in ticks) {
         val y = vp.yToPx(p)
@@ -190,7 +200,8 @@ private fun DrawScope.drawGrid(vp: ChartViewport) {
     }
 }
 
-private fun DrawScope.drawPriceAxis(vp: ChartViewport, measurer: androidx.compose.ui.text.TextMeasurer, crossY: Float?) {
+private fun DrawScope.drawPriceAxis(vp: ChartViewport, measurer: androidx.compose.ui.text.TextMeasurer, crossY: Float?, liveTag: Pair<Double, Color>? = null, ink: ChartInk) {
+    val axisStyle = axisBase.copy(color = ink.text)
     val (step, ticks) = priceTicks(vp)
     for (p in ticks) {
         val y = vp.yToPx(p)
@@ -198,28 +209,39 @@ private fun DrawScope.drawPriceAxis(vp: ChartViewport, measurer: androidx.compos
         if (y - layout.size.height / 2 < 0 || y + layout.size.height / 2 > size.height) continue
         drawText(layout, topLeft = Offset(6.dp.toPx(), y - layout.size.height / 2))
     }
+    if (liveTag != null && !liveTag.first.isNaN()) {
+        val y = vp.yToPx(liveTag.first)
+        if (y in 0f..size.height) {
+            val label = measurer.measure(Fmt.price(liveTag.first), axisStyle.copy(color = onColor(liveTag.second), fontWeight = FontWeight.Bold))
+            val h = label.size.height + 6.dp.toPx()
+            val top = (y - h / 2).clampTo(size.height - h)
+            drawRect(liveTag.second, Offset(0f, top), Size(size.width, h))
+            drawText(label, topLeft = Offset(4.dp.toPx(), top + 3.dp.toPx()))
+        }
+    }
     if (crossY != null && crossY in 0f..size.height) {
-        val label = measurer.measure(Fmt.price(vp.pxToY(crossY)), axisStyle.copy(color = Fm.bg, fontWeight = FontWeight.Bold))
+        val label = measurer.measure(Fmt.price(vp.pxToY(crossY)), axisStyle.copy(color = onColor(Fm.yellow), fontWeight = FontWeight.Bold))
         val h = label.size.height + 6.dp.toPx()
-        val top = (crossY - h / 2).coerceIn(0f, size.height - h)
+        val top = (crossY - h / 2).clampTo(size.height - h)
         drawRect(Fm.yellow, Offset(0f, top), Size(size.width, h))
         drawText(label, topLeft = Offset(4.dp.toPx(), top + 3.dp.toPx()))
     }
 }
 
-private fun DrawScope.drawTimeAxis(vp: ChartViewport, measurer: androidx.compose.ui.text.TextMeasurer, crossX: Float?) {
+private fun DrawScope.drawTimeAxis(vp: ChartViewport, measurer: androidx.compose.ui.text.TextMeasurer, crossX: Float?, ink: ChartInk) {
+    val axisStyle = axisBase.copy(color = ink.text)
     val span = vp.xSpan.toLong()
     for (t in timeTicks(vp)) {
         val x = vp.xToPx(t.toDouble())
-        val layout = measurer.measure(Fmt.axisTime(t, span), axisStyle.copy(color = Fm.textDim))
+        val layout = measurer.measure(Fmt.axisTime(t, span), axisStyle.copy(color = ink.textDim))
         val left = x - layout.size.width / 2
         if (left < 0 || left + layout.size.width > size.width) continue
         drawText(layout, topLeft = Offset(left, (size.height - layout.size.height) / 2))
     }
     if (crossX != null && crossX in 0f..size.width) {
-        val label = measurer.measure(Fmt.dateTime(vp.pxToX(crossX).toLong()), axisStyle.copy(color = Fm.bg, fontWeight = FontWeight.Bold))
+        val label = measurer.measure(Fmt.dateTime(vp.pxToX(crossX).toLong()), axisStyle.copy(color = onColor(Fm.yellow), fontWeight = FontWeight.Bold))
         val w = label.size.width + 8.dp.toPx()
-        val left = (crossX - w / 2).coerceIn(0f, size.width - w)
+        val left = (crossX - w / 2).clampTo(size.width - w)
         drawRect(Fm.yellow, Offset(left, 0f), Size(w, size.height))
         drawText(label, topLeft = Offset(left + 4.dp.toPx(), (size.height - label.size.height) / 2))
     }
@@ -227,29 +249,28 @@ private fun DrawScope.drawTimeAxis(vp: ChartViewport, measurer: androidx.compose
 
 private val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
 
-private fun DrawScope.drawCrosshair(p: Offset, s: Size) {
-    val c = Color.White.copy(alpha = 0.75f)
+private fun DrawScope.drawCrosshair(p: Offset, s: Size, c: Color) {
     drawLine(c, Offset(p.x, 0f), Offset(p.x, s.height), 1.2f, pathEffect = dash)
     drawLine(c, Offset(0f, p.y), Offset(s.width, p.y), 1.2f, pathEffect = dash)
     drawCircle(Fm.yellow, 5.dp.toPx(), p)
-    drawCircle(Fm.bg, 2.5.dp.toPx(), p)
+    drawCircle(onColor(Fm.yellow), 2.5.dp.toPx(), p)
 }
 
 /** Yellow-bordered tooltip with a pointer, placed above the finger and kept inside the plot. */
 @Composable
-private fun BoxScope.TooltipBox(tip: Tooltip, anchor: Offset) {
+private fun BoxScope.TooltipBox(tip: Tooltip, anchor: Offset, ink: ChartInk) {
     val density = LocalDensity.current
     Layout(
         content = {
             Column(
-                Modifier.widthIn(min = 200.dp, max = 300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF0101626))
+                Modifier.widthIn(min = 200.dp, max = 300.dp).clip(RoundedCornerShape(8.dp)).background(ink.tooltipBg)
                     .border(2.dp, Fm.tooltipBorder, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                Text(tip.title, color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 15.sp, style = Fm.num)
+                Text(tip.title, color = ink.tooltipText, fontWeight = FontWeight.Bold, fontSize = 15.sp, style = Fm.num)
                 tip.lines.forEach { l ->
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(l.label, color = Fm.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        Text(l.value, color = l.color, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = Fm.num)
+                        Text(l.label, color = ink.tooltipText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Text(l.value, color = if (l.color == Color.Unspecified) ink.tooltipText else l.color, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = Fm.num)
                     }
                 }
             }

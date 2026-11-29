@@ -1,5 +1,7 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.ResizableBox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,7 +97,7 @@ fun LongShortScreen() {
             }
             venue = v
             data = res
-            if (res.all { it.second.isEmpty() }) error = "No ratio data for $symbol on ${v.short}."
+            if (res.all { it.second.isEmpty() }) error = tr("No ratio data for $symbol on ${v.short}.", "${v.short} üzerinde $symbol için oran verisi yok.")
         } catch (e: Exception) {
             error = e.userMessage()
         }
@@ -115,7 +117,7 @@ fun LongShortScreen() {
             Spacer(Modifier.height(6.dp))
             error?.let { ErrorBanner(it, onRetry = { reloadKey++ }, modifier = Modifier.padding(horizontal = 12.dp)) }
             if (loading) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Fm.cyan) }
-            if (venue == Venue.BYBIT) Text("Bybit publishes the account ratio only.", color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            if (venue == Venue.BYBIT) Text(tr("Bybit publishes the account ratio only.", "Bybit yalnızca hesap oranını yayınlar."), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
         data.filter { it.second.isNotEmpty() }.forEach { (kind, pts) ->
             item(key = kind.name) { RatioCard(kind, pts) }
@@ -135,22 +137,24 @@ private fun RatioCard(kind: RatioKind, pts: List<RatioPoint>) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (kind == RatioKind.TAKER_VOLUME) "Buy" else "Long", color = Fm.textDim, fontSize = 12.sp)
+                    Text(if (kind == RatioKind.TAKER_VOLUME) tr("Buy", "Alış") else "Long", color = Fm.textDim, fontSize = 12.sp)
                     Text(Fmt.pct(p.longPct, 1, false), color = Fm.buy, fontWeight = FontWeight.Bold, fontSize = 20.sp, style = Fm.num)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Ratio", color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Ratio", "Oran"), color = Fm.textDim, fontSize = 12.sp)
                     Text(Fmt.ratio(p.ratio), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 20.sp, style = Fm.num)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text(if (kind == RatioKind.TAKER_VOLUME) "Sell" else "Short", color = Fm.textDim, fontSize = 12.sp)
+                    Text(if (kind == RatioKind.TAKER_VOLUME) tr("Sell", "Satış") else "Short", color = Fm.textDim, fontSize = 12.sp)
                     Text(Fmt.pct(100 - p.longPct, 1, false), color = Fm.sell, fontWeight = FontWeight.Bold, fontSize = 20.sp, style = Fm.num)
                 }
             }
             Spacer(Modifier.height(8.dp))
             SplitBar((p.longPct / 100).toFloat(), Fm.buy, Fm.sell)
             Spacer(Modifier.height(10.dp))
-            RatioChart(pts, sel, { sel = it }, Modifier.fillMaxWidth().height(130.dp))
+            ResizableBox("longshort.ratio", 130.dp, Modifier.fillMaxWidth(), minHeight = 80.dp, maxHeight = 560.dp) {
+                RatioChart(pts, sel, { sel = it }, Modifier.fillMaxSize())
+            }
             Text(Fmt.dateTime(p.t), color = Fm.textDim, fontSize = 11.sp, style = Fm.num, modifier = Modifier.padding(top = 4.dp))
         }
     }

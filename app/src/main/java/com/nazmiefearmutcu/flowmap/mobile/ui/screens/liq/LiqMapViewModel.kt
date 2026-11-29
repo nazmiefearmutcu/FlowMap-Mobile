@@ -1,10 +1,14 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.liq
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
 import com.nazmiefearmutcu.flowmap.mobile.data.Candle
 import com.nazmiefearmutcu.flowmap.mobile.data.Interval
+import com.nazmiefearmutcu.flowmap.mobile.data.stream.BinanceStreams
+import com.nazmiefearmutcu.flowmap.mobile.data.stream.BybitStreams
+import com.nazmiefearmutcu.flowmap.mobile.data.stream.StreamEvent
 import com.nazmiefearmutcu.flowmap.mobile.data.OiPoint
 import com.nazmiefearmutcu.flowmap.mobile.data.Venue
 import com.nazmiefearmutcu.flowmap.mobile.data.exchange.Venues
@@ -22,13 +26,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class TimeRange(val label: String, val ms: Long, val interval: Interval) {
+enum class TimeRange(private val labelEn: String, val ms: Long, val interval: Interval) {
     H12("12 h", 12 * 3_600_000L, Interval.M1),
     H24("24 h", 24 * 3_600_000L, Interval.M3),
     D3("3 d", 3 * 86_400_000L, Interval.M5),
@@ -37,7 +42,10 @@ enum class TimeRange(val label: String, val ms: Long, val interval: Interval) {
     MO1("1 mo", 30 * 86_400_000L, Interval.H1),
     MO3("3 mo", 90 * 86_400_000L, Interval.H2),
     MO6("6 mo", 182 * 86_400_000L, Interval.H4),
-    Y1("1 y", 365 * 86_400_000L, Interval.H12),
+    Y1("1 y", 365 * 86_400_000L, Interval.H12);
+
+
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { H12 -> "12 sa"; H24 -> "24 sa"; D3 -> "3 gün"; W1 -> "1 hf"; W2 -> "2 hf"; MO1 -> "1 ay"; MO3 -> "3 ay"; MO6 -> "6 ay"; Y1 -> "1 yıl" })
 }
 
 /** "Pair" = one venue's contract; "Symbol" = open interest of every supported venue combined. */
@@ -76,6 +84,28 @@ class LiqMapViewModel : ViewModel() {
     )
 
     private var loaded: Loaded? = null
+
+    private val _live = MutableStateFlow<Candle?>(null)
+    /** The forming candle of the shown heatmap's interval, streamed live between refreshes. */
+    val live: StateFlow<Candle?> = _live.asStateFlow()
+    private var liveJob: Job? = null
+    private var liveKey = ""
+
+    /** (Re)subscribes the live candle for the market and interval the heatmap shows. */
+    private fun followLive(venue: Venue, symbol: String, interval: Interval) {
+        val key = "$venue|$symbol|$interval"
+        if (key == liveKey && liveJob?.isActive == true) return
+        liveKey = key
+        liveJob?.cancel()
+        _live.value = null
+        liveJob = viewModelScope.launch {
+            val flow = if (venue == Venue.BINANCE) BinanceStreams.klines(symbol, interval.binance) else BybitStreams.klines(symbol, interval.bybit)
+            // Streams only while the app is on screen.
+            AppGraph.foreground.collectLatest { fg ->
+                if (fg) flow.collect { ev -> if (ev is StreamEvent.Kline) _live.value = ev.candle }
+            }
+        }
+    }
     private var loadJob: Job? = null
     private var buildJob: Job? = null
 
@@ -126,7 +156,7 @@ class LiqMapViewModel : ViewModel() {
                 val start = now - st.range.ms
                 val interval = st.range.interval
                 val (used, cs) = AppGraph.withVenue(st.venue) { it.candles(st.symbol, interval, start, now) }
-                if (cs.size < 2) throw IllegalStateException("No candles for ${st.symbol} on ${used.short}.")
+                if (cs.size < 2) throw IllegalStateException(com.nazmiefearmutcu.flowmap.mobile.core.tr("No candles for ${st.symbol} on ${used.short}.", "${used.short} üzerinde ${st.symbol} için mum yok."))
                 val venuesForOi = if (st.scope == Scope.PAIR) listOf(used) else Venue.entries.filter { it !in AppGraph.blocked.value }
                 val series = venuesForOi.map { v ->
                     async {
@@ -174,13 +204,14 @@ class LiqMapViewModel : ViewModel() {
         currentCoroutineContext().ensureActive()
         val now = _ui.value
         if (baseKey(now) != data.base || now.model != model) return false
+        followLive(data.venue, now.symbol, now.range.interval)
         _ui.value = now.copy(
             heatmap = h,
             heatmapKey = data.request,
             venue = data.venue,
             oiVenues = data.oiVenues,
             loading = if (endsLoad) false else now.loading,
-            error = if (h == null) "Not enough data to build a heatmap." else null,
+            error = if (h == null) tr("Not enough data to build a heatmap.", "Isı haritası için yeterli veri yok.") else null,
             updatedAt = System.currentTimeMillis(),
         )
         return true

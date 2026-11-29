@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.data.live
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import com.nazmiefearmutcu.flowmap.mobile.data.BookSnapshot
 import com.nazmiefearmutcu.flowmap.mobile.data.Candle
 import com.nazmiefearmutcu.flowmap.mobile.data.Interval
@@ -10,6 +11,7 @@ import com.nazmiefearmutcu.flowmap.mobile.data.stream.BinanceStreams
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.BybitStreams
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.StreamEvent
 import com.nazmiefearmutcu.flowmap.mobile.data.userMessage
+import com.nazmiefearmutcu.flowmap.mobile.engine.CandleFold
 import com.nazmiefearmutcu.flowmap.mobile.engine.CandleHeatmap
 import com.nazmiefearmutcu.flowmap.mobile.engine.DepthHeatmap
 import com.nazmiefearmutcu.flowmap.mobile.engine.OrderBook
@@ -46,6 +48,10 @@ data class LiveState(
     val version: Long = 0L,
     /** Problem with a secondary feed (trades/klines) while the order book itself is fine. */
     val notice: String? = null,
+    /** Timeframe of [candles]. */
+    val interval: Interval = Interval.M1,
+    /** Time of the last trade, so the screen can show the feed is moving. */
+    val lastTradeAt: Long = 0L,
 )
 
 /**
@@ -81,9 +87,19 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
     private var resyncs = 0
 
     private val recentTrades = ArrayDeque<Trade>()
+    /** 1-minute candles (back-fill bookkeeping and the 1m timeframe). */
     private var candles = ArrayList<Candle>()
+    /** Candles of the selected timeframe when it is not 1m; the newest one is built live from 1m klines. */
+    private var tfCandles = ArrayList<Candle>()
+    private var timeframe = Interval.M1
+    private var tfJob: Job? = null
+    /** Last seen 1-minute kline, to add only its volume change to the forming higher-timeframe candle. */
+    private var lastMinute: Candle? = null
     private var lastPrice = Double.NaN
+    private var lastTradeAt = 0L
     private var version = 0L
+    /** Set by trades and klines; a 4 Hz loop publishes so price moves show without waiting for depth. */
+    @Volatile private var dirty = false
 
     private var job: Job? = null
     /** Bumped by [pause]; work started before a pause must not apply its result after it. */
@@ -114,7 +130,56 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                     sample()
                 }
             }
+            launch {
+                while (isActive) {
+                    delay(250)
+                    if (dirty) { dirty = false; publish() }
+                }
+            }
+            if (timeframe != Interval.M1) launch { loadTimeframe() }
         }
+    }
+
+    /** Switches the candle timeframe: loads its history and keeps its newest candle live. */
+    fun setTimeframe(i: Interval) {
+        synchronized(lock) {
+            if (i == timeframe) return
+            timeframe = i
+            tfCandles = ArrayList()
+        }
+        tfJob?.cancel()
+        tfJob = if (i == Interval.M1) null else scope.launch { loadTimeframe() }
+        buildBackfill()
+        publish()
+    }
+
+    private suspend fun loadTimeframe() {
+        val tf = synchronized(lock) { timeframe }
+        if (tf == Interval.M1) return
+        try {
+            val now = System.currentTimeMillis()
+            val list = Venues.api(venue).candles(symbol, tf, now - 600 * tf.ms, now)
+            synchronized(lock) {
+                if (timeframe != tf) return
+                tfCandles = ArrayList(list)
+            }
+            buildBackfill()
+            publish()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(message = tr("${tf.label} candles unavailable: ${e.userMessage()}", "${tf.label} mumları alınamadı: ${e.userMessage()}")) }
+        }
+    }
+
+    /** Folds a 1-minute kline into the forming candle of the selected timeframe. Lock held. */
+    private fun foldIntoTimeframe(k: Candle) {
+        val tf = timeframe
+        val prev = lastMinute
+        lastMinute = k
+        if (tf == Interval.M1 || tfCandles.isEmpty()) return
+        CandleFold.apply(tfCandles, prev, k, tf.ms)
+        if (tfCandles.size > 2000) tfCandles.subList(0, tfCandles.size - 2000).clear()
     }
 
     /** Stops the streams (app in background) without discarding the recorded heatmap. */
@@ -136,6 +201,9 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
     }
 
     fun stop() = scope.cancel()
+
+    /** The current order book, [levels] deep on each side (best first). */
+    fun ladder(levels: Int): Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> = synchronized(lock) { book.ladder(levels) }
 
     /** Loads missing candles. [expectedGen] fences work queued before a pause (null = current). */
     private suspend fun loadHistory(expectedGen: Int? = null) {
@@ -165,20 +233,29 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
             }
             buildBackfill()
             publish()
+            // A gap in the 1m stream also left the higher-timeframe candles short: reload them too.
+            if (expectedGen != null) loadTimeframe()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(message = "History unavailable: ${e.userMessage()}") }
+            _state.update { it.copy(message = tr("History unavailable: ${e.userMessage()}", "Geçmiş alınamadı: ${e.userMessage()}")) }
         }
     }
 
     /** Rebuilds the candle history up to the first recorded column (or now, before recording starts). */
     @Synchronized
     private fun buildBackfill() {
-        val (cs, until) = synchronized(lock) { candles.toList() to (if (depth.cols > 0) depth.colTime(0) else System.currentTimeMillis()) }
+        val (cs, until, tf) = synchronized(lock) {
+            Triple(
+                (if (timeframe == Interval.M1) candles else tfCandles).toList(),
+                if (depth.cols > 0) depth.colTime(0) else System.currentTimeMillis(),
+                timeframe,
+            )
+        }
         val prev = _backfill.value
-        if (prev != null && prev.until == until) return
-        _backfill.value = CandleHeatmap.from(cs, until)
+        val closed = cs.count { it.t + tf.ms <= until }
+        if (prev != null && prev.until == until && prev.colDurationMs == tf.ms && prev.cols == closed) return
+        _backfill.value = CandleHeatmap.from(cs, until, intervalMs = tf.ms)
     }
 
     private fun handle(ev: StreamEvent) {
@@ -189,7 +266,7 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                 if (!ev.connected) {
                     synchronized(lock) {
                         if (!auxDown) { auxDown = true; if (backfillFrom == null && historyLoaded) backfillFrom = candles.lastOrNull()?.t }
-                        auxNotice = "Trade stream interrupted (${ev.message ?: "reconnecting"}); trades and candles resume when it reconnects."
+                        auxNotice = tr("Trade stream interrupted (${ev.message ?: "reconnecting"}); trades and candles resume when it reconnects.", "İşlem akışı kesildi (${ev.message ?: "yeniden bağlanıyor"}); bağlantı dönünce işlemler ve mumlar devam eder.")
                     }
                     _state.update { it.copy(notice = auxNotice) }
                 } else {
@@ -215,14 +292,18 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                     acc.add(t.price, t.qty, t.buyerIsTaker)
                     recentTrades.addFirst(t)
                     lastPrice = t.price
+                    lastTradeAt = t.t
                 }
                 while (recentTrades.size > 80) recentTrades.removeLast()
+                dirty = true
             }
             is StreamEvent.Kline -> synchronized(lock) {
                 val c = ev.candle
                 val i = candles.indexOfLast { it.t == c.t }
                 if (i >= 0) candles[i] = c else if (candles.isEmpty() || c.t > candles.last().t) candles.add(c)
                 if (candles.size > 2000) candles.subList(0, candles.size - 2000).clear()
+                foldIntoTimeframe(c)
+                dirty = true
             }
             is StreamEvent.Liq -> Unit
         }
@@ -273,7 +354,7 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                 throw ex
             } catch (ex: Exception) {
                 if (synchronized(lock) { gen != generation }) return@launch // paused meanwhile
-                _state.update { it.copy(message = "Order book snapshot failed: ${ex.userMessage()}") }
+                _state.update { it.copy(message = tr("Order book snapshot failed: ${ex.userMessage()}", "Emir defteri anlık görüntüsü alınamadı: ${ex.userMessage()}")) }
                 delay(3_000)
                 synchronized(lock) {
                     if (gen != generation) return@synchronized
@@ -334,13 +415,15 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
             val bb = book.bestBid
             val ba = book.bestAsk
             val trades = recentTrades.toList()
-            val cs = candles.toList()
+            val tf = timeframe
+            val cs = (if (tf == Interval.M1) candles else tfCandles).toList()
             val v = version
             val notice = auxNotice
+            val lt = lastTradeAt
             _state.update {
                 it.copy(
                     synced = synced, lastPrice = lp, bestBid = bb, bestAsk = ba, bids = b, asks = a,
-                    trades = trades, candles = cs, version = v, notice = notice,
+                    trades = trades, candles = cs, version = v, notice = notice, interval = tf, lastTradeAt = lt,
                     message = if (synced) null else it.message,
                 )
             }

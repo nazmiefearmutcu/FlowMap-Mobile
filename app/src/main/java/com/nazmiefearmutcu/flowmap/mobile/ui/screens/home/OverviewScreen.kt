@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -101,13 +102,13 @@ fun OverviewScreen(onOpenChart: (String) -> Unit) {
                 Card(Modifier.weight(1f)) { FearGreedCard(fng) }
                 Card(Modifier.weight(1f)) {
                     Column {
-                        Text("Market breadth", color = Fm.textDim, fontSize = 12.sp)
+                        Text(tr("Market breadth", "Piyasa genişliği"), color = Fm.textDim, fontSize = 12.sp)
                         Text("$up / ${liquid.size}", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 22.sp, style = Fm.num)
-                        Text("perpetuals up in 24 h", color = Fm.textDim, fontSize = 12.sp)
+                        Text(tr("perpetuals up in 24 h", "vadeli 24 saatte yükselişte"), color = Fm.textDim, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SplitBar(if (liquid.isNotEmpty()) up / liquid.size.toFloat() else 0.5f, Fm.buy, Fm.sell)
                         Spacer(Modifier.height(10.dp))
-                        LabeledValue("24 h volume", Fmt.usd(tickers.sumOf { it.quoteVolume }))
+                        LabeledValue(tr("24 h volume", "24 sa hacim"), Fmt.usd(tickers.sumOf { it.quoteVolume }))
                     }
                 }
             }
@@ -132,19 +133,19 @@ fun OverviewScreen(onOpenChart: (String) -> Unit) {
         item {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Column {
-                    Text("Liquidations since ${Fmt.timeMin(liq.since)}", color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Liquidations since ${Fmt.timeMin(liq.since)}", "${Fmt.timeMin(liq.since)} itibarıyla likidasyonlar"), color = Fm.textDim, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
                     Row {
-                        LabeledValue("Total", Fmt.usd(liq.totals.totalUsd), Modifier.weight(1f))
-                        LabeledValue("Longs", Fmt.usd(liq.totals.longUsd), Modifier.weight(1f), Fm.sell)
-                        LabeledValue("Shorts", Fmt.usd(liq.totals.shortUsd), Modifier.weight(1f), Fm.buy)
+                        LabeledValue(tr("Total", "Toplam"), Fmt.usd(liq.totals.totalUsd), Modifier.weight(1f))
+                        LabeledValue(tr("Longs", "Long'lar"), Fmt.usd(liq.totals.longUsd), Modifier.weight(1f), Fm.sell)
+                        LabeledValue(tr("Shorts", "Short'lar"), Fmt.usd(liq.totals.shortUsd), Modifier.weight(1f), Fm.buy)
                     }
                 }
             }
         }
-        item { SectionTitle("Top gainers · 24 h") }
+        item { SectionTitle(tr("Top gainers · 24 h", "En çok yükselenler · 24 sa")) }
         item { MoverList(gainers, onOpenChart) }
-        item { SectionTitle("Top losers · 24 h") }
+        item { SectionTitle(tr("Top losers · 24 h", "En çok düşenler · 24 sa")) }
         item { MoverList(losers, onOpenChart) }
     }
 }
@@ -169,7 +170,7 @@ private fun MoverList(list: List<Ticker>, onOpenChart: (String) -> Unit) {
 private fun FearGreedCard(h: List<FearGreed>) {
     val cur = h.lastOrNull()
     Column {
-        Text("Fear & Greed", color = Fm.textDim, fontSize = 12.sp)
+        Text(tr("Fear & Greed", "Korku ve Açgözlülük"), color = Fm.textDim, fontSize = 12.sp)
         Box(Modifier.fillMaxWidth().height(70.dp), contentAlignment = Alignment.BottomCenter) {
             Canvas(Modifier.size(width = 120.dp, height = 64.dp)) {
                 val stroke = 10.dp.toPx()
@@ -183,14 +184,14 @@ private fun FearGreedCard(h: List<FearGreed>) {
                     val a = Math.toRadians(180.0 + it.value / 100.0 * 180.0)
                     val c = Offset(size.width / 2, tl.y + arcSize.height / 2)
                     val r = arcSize.width / 2
-                    drawCircle(Color.White, 6.dp.toPx(), Offset(c.x + (r * kotlin.math.cos(a)).toFloat(), c.y + (r * kotlin.math.sin(a)).toFloat()))
+                    drawCircle(Fm.ink, 6.dp.toPx(), Offset(c.x + (r * kotlin.math.cos(a)).toFloat(), c.y + (r * kotlin.math.sin(a)).toFloat()))
                 }
             }
             Text(cur?.value?.toString() ?: "—", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 24.sp, style = Fm.num)
         }
-        Text(cur?.label ?: "Loading…", color = fgColor(cur?.value ?: 50), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Text(cur?.label ?: tr("Loading…", "Yükleniyor…"), color = fgColor(cur?.value ?: 50), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         if (h.size > 2) Sparkline(h.map { it.value.toDouble() }, Fm.yellow, Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp), fill = false)
-        Text("alternative.me · daily", color = Fm.textFaint, fontSize = 10.sp)
+        Text(tr("alternative.me · daily", "alternative.me · günlük"), color = Fm.textFaint, fontSize = 10.sp)
     }
 }
 

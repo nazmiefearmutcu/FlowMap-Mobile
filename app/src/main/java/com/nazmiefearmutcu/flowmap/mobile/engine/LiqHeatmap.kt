@@ -12,7 +12,7 @@ data class LeverageTier(val leverage: Int, val weight: Double)
  * Leverage-distribution models. All three are estimates: no venue publishes where open positions
  * would be liquidated, so the map is reconstructed from candles, open interest and taker flow.
  */
-enum class LiqModel(val label: String, val summary: String, val tiers: List<LeverageTier>, val halfLifeDays: Double, val turnoverShare: Double) {
+enum class LiqModel(private val labelEn: String, private val summaryEn: String, val tiers: List<LeverageTier>, val halfLifeDays: Double, val turnoverShare: Double) {
     MODEL_1(
         "Model 1", "Balanced: 5–100x, positions fade over ~10 days",
         listOf(LeverageTier(5, 0.06), LeverageTier(10, 0.30), LeverageTier(25, 0.29), LeverageTier(50, 0.22), LeverageTier(100, 0.13)),
@@ -27,7 +27,11 @@ enum class LiqModel(val label: String, val summary: String, val tiers: List<Leve
         "Model 3", "Conservative: 3–25x, positions fade over ~20 days",
         listOf(LeverageTier(3, 0.12), LeverageTier(5, 0.24), LeverageTier(10, 0.34), LeverageTier(20, 0.20), LeverageTier(25, 0.10)),
         20.0, 0.006,
-    ),
+    );
+
+
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { MODEL_1 -> "Model 1"; MODEL_2 -> "Model 2"; MODEL_3 -> "Model 3" })
+    val summary: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(summaryEn, when (this) { MODEL_1 -> "Dengeli: 5–100x, pozisyonlar ~10 günde söner"; MODEL_2 -> "Yüksek kaldıraç: 10–100x, pozisyonlar ~4 günde söner"; MODEL_3 -> "Temkinli: 3–25x, pozisyonlar ~20 günde söner" })
 }
 
 /** Result of [LiqHeatmapEngine.build]. Values are estimated USD notional per price bin. */

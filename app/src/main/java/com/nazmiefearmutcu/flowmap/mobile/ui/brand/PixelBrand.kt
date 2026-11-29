@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -101,7 +102,7 @@ object PixelFont {
 }
 
 @Composable
-fun PixelWordmark(text: String = "FLOWMAP", height: Dp = 18.dp, color: Color = Color.White, shadow: Color? = Color(0xFF1B3D66), modifier: Modifier = Modifier) {
+fun PixelWordmark(text: String = "FLOWMAP", height: Dp = 18.dp, color: Color = Fm.ink, shadow: Color? = if (Fm.dark) Color(0xFF1B3D66) else Color(0xFFB8C7DB), modifier: Modifier = Modifier) {
     val px = height / 8
     Canvas(modifier.size(width = px * (text.length * 6), height = height)) {
         with(PixelFont) { drawPixelText(text, Offset.Zero, px.toPx(), color, shadow) }

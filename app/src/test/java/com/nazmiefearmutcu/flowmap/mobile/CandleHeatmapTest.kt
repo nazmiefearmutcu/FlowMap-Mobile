@@ -22,21 +22,23 @@ class CandleHeatmapTest {
     }
 
     @Test
-    fun firstColumnPreservesVolumeAndMemoryFades() {
-        val cs = listOf(c(0, 100.0, 101.0, 99.0, 100.5, 1_000.0), c(120, 100.5, 102.0, 100.0, 101.0, 2_000.0))
-        val h = CandleHeatmap.from(cs, until = 1_000 * 60_000L, rows = 200)!!
-        // Column 0 holds exactly the first candle's traded value.
-        assertEquals(1_000.0, (0 until h.rows).sumOf { h.value(0, it).toDouble() }, 1e-3)
-        // Two hours later (one half-life) the first deposit survives at half weight next to the new one.
-        assertEquals(500.0 + 2_000.0, (0 until h.rows).sumOf { h.value(1, it).toDouble() }, 1e-2)
-        // A band below the current price persists on the bid side.
-        h.mode = DepthMode.ASKS
-        val close = h.rowAt(101.0)
-        assertTrue((0 until close).all { h.value(1, it) == 0f })
-        h.mode = DepthMode.BIDS
-        assertTrue((close + 2 until h.rows).all { h.value(1, it) == 0f })
-        h.mode = DepthMode.TOTAL
-        assertTrue(h.value(1, h.rowAt(99.2)) > 0f) // old volume node still visible
+    fun eachMinuteShowsOnlyWhatItTraded() {
+        val cs = listOf(c(0, 100.0, 101.0, 99.0, 100.5, 1_000.0), c(1, 100.5, 102.0, 100.0, 101.0, 2_000.0))
+        val h = CandleHeatmap.from(cs, until = 10 * 60_000L, rows = 200)!!
+        for ((i, cd) in cs.withIndex()) {
+            // Mass preserved per minute, and nothing carried over from the previous minute.
+            assertEquals(cd.quoteVolume, (0 until h.rows).sumOf { h.value(i, it).toDouble() }, cd.quoteVolume * 1e-5)
+            assertTrue((0 until h.rows).filter { h.rowPrice(it) < cd.l - h.priceStep || h.rowPrice(it) > cd.h + h.priceStep }.all { h.value(i, it) == 0f })
+            // Split at the close: asks only above it, bids at or below it.
+            val close = h.rowAt(cd.c)
+            h.mode = DepthMode.ASKS
+            assertTrue((0 until close).all { h.value(i, it) == 0f })
+            h.mode = DepthMode.BIDS
+            assertTrue((close + 2 until h.rows).all { h.value(i, it) == 0f })
+            h.mode = DepthMode.TOTAL
+        }
+        // The first candle's band (99-101) leaves no trace in the second minute below 100.
+        assertEquals(0f, h.value(1, h.rowAt(99.3)), 0f)
     }
 
     @Test

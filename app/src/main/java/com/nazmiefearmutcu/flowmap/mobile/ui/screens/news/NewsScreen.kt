@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.news
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,9 +80,9 @@ class NewsViewModel : ViewModel() {
             val fng = try { FearGreedRepository.history(1).lastOrNull() } catch (_: Exception) { _ui.value.fng }
             try {
                 val r = NewsRepository.load()
-                _ui.value = NewsUi(false, r.stories, r.health, r.fetchedAt, fng, if (r.stories.isEmpty()) "No stories could be loaded. Check your connection." else null)
+                _ui.value = NewsUi(false, r.stories, r.health, r.fetchedAt, fng, if (r.stories.isEmpty()) tr("No stories could be loaded. Check your connection.", "Hiç haber yüklenemedi. Bağlantını kontrol et.") else null)
             } catch (e: Exception) {
-                _ui.value = _ui.value.copy(loading = false, fng = fng, error = "News unavailable: ${e.message}")
+                _ui.value = _ui.value.copy(loading = false, fng = fng, error = tr("News unavailable: ${e.message}", "Haberler alınamadı: ${e.message}"))
             }
         }
     }
@@ -104,9 +105,9 @@ fun NewsScreen() {
     PullToRefreshBox(isRefreshing = ui.loading && ui.stories.isNotEmpty(), onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item {
-                Text("News", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 26.sp, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                Text(tr("News", "Haberler"), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 26.sp, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 Text(
-                    ui.health?.let { "${it.ok} of ${it.ok + it.failed} feeds · updated ${Fmt.timeMin(ui.fetchedAt)}" } ?: "Tier 1–3 publishers only",
+                    ui.health?.let { tr("${it.ok} of ${it.ok + it.failed} feeds · updated ${Fmt.timeMin(ui.fetchedAt)}", "${it.ok + it.failed} kaynaktan ${it.ok} · güncellendi ${Fmt.timeMin(ui.fetchedAt)}") } ?: tr("Tier 1–3 publishers only", "Yalnızca 1–3. kademe yayıncılar"),
                     color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
@@ -115,24 +116,24 @@ fun NewsScreen() {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Headline tone", color = Fm.textDim, fontSize = 12.sp)
-                                Text("$pos positive · $neg negative · ${shown.size - pos - neg} neutral", color = Fm.text, fontSize = 14.sp)
+                                Text(tr("Headline tone", "Başlık tonu"), color = Fm.textDim, fontSize = 12.sp)
+                                Text(tr("$pos positive · $neg negative · ${shown.size - pos - neg} neutral", "$pos olumlu · $neg olumsuz · ${shown.size - pos - neg} nötr"), color = Fm.text, fontSize = 14.sp)
                             }
                             ui.fng?.let {
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("Fear & Greed", color = Fm.textDim, fontSize = 12.sp)
+                                    Text(tr("Fear & Greed", "Korku ve Açgözlülük"), color = Fm.textDim, fontSize = 12.sp)
                                     Text("${it.value} · ${it.label}", color = Fm.yellow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                         SplitBar(if (pos + neg > 0) pos / (pos + neg).toFloat() else 0.5f, Fm.buy, Fm.sell)
-                        Text("Tone is a word-list estimate from headlines, not a forecast.", color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                        Text(tr("Tone is a word-list estimate from headlines, not a forecast.", "Ton, başlıklardan kelime listesiyle yapılan bir tahmindir, öngörü değildir."), color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }
             item {
-                FilterChipRow(categories.map { it?.label ?: "All" }, setOf(cat), { cat = it }, Modifier.padding(horizontal = 12.dp))
+                FilterChipRow(categories.map { it?.label ?: tr("All", "Tümü") }, setOf(cat), { cat = it }, Modifier.padding(horizontal = 12.dp))
                 Spacer(Modifier.height(6.dp))
                 ui.error?.let { ErrorBanner(it, onRetry = vm::refresh, modifier = Modifier.padding(12.dp)) }
                 if (ui.loading && ui.stories.isEmpty()) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Fm.cyan) }
@@ -166,7 +167,7 @@ private fun StoryCard(s: Story, open: (String) -> Unit) {
         }
         if (s.related.isNotEmpty()) {
             Text(
-                "+${s.related.size} more from ${s.related.map { it.publisher }.distinct().joinToString(", ")}",
+                tr("+${s.related.size} more from ${s.related.map { it.publisher }.distinct().joinToString(", ")}", "${s.related.map { it.publisher }.distinct().joinToString(", ")} kaynaklarından +${s.related.size} haber daha"),
                 color = Fm.textFaint, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

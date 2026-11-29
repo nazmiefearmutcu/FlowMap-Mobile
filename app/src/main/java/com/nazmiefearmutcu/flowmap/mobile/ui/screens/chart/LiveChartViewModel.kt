@@ -3,6 +3,7 @@ package com.nazmiefearmutcu.flowmap.mobile.ui.screens.chart
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
+import com.nazmiefearmutcu.flowmap.mobile.data.Interval
 import com.nazmiefearmutcu.flowmap.mobile.data.Venue
 import com.nazmiefearmutcu.flowmap.mobile.data.live.LiveMarketSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,15 @@ import kotlinx.coroutines.launch
 class LiveChartViewModel : ViewModel() {
     private val _session = MutableStateFlow<LiveMarketSession?>(null)
     val session: StateFlow<LiveMarketSession?> = _session.asStateFlow()
+
+    private val _timeframe = MutableStateFlow(Interval.M1)
+    /** Candle timeframe of the chart; applies to every market shown. */
+    val timeframe: StateFlow<Interval> = _timeframe.asStateFlow()
+
+    fun setTimeframe(i: Interval) {
+        _timeframe.value = i
+        _session.value?.setTimeframe(i)
+    }
 
     /** Paused sessions by "venue|symbol", most recently used last. */
     private val kept = LinkedHashMap<String, LiveMarketSession>()
@@ -63,6 +73,7 @@ class LiveChartViewModel : ViewModel() {
             }
         }
         val next = kept.remove(key(v, symbol)) ?: LiveMarketSession(v, symbol)
+        next.setTimeframe(_timeframe.value)
         _session.value = next
         if (AppGraph.foreground.value) next.start()
     }
@@ -74,6 +85,8 @@ class LiveChartViewModel : ViewModel() {
     }
 
     companion object {
+        val TIMEFRAMES = listOf(Interval.M1, Interval.M5, Interval.M15, Interval.H1, Interval.H4, Interval.D1)
+
         /** Paused markets kept in memory (each recording holds about 15 MB). */
         const val KEEP = 2
     }

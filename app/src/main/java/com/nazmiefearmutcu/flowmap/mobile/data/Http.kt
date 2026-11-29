@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.data
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -61,13 +62,13 @@ object Http {
 /** Human-readable reason for a failed request, used in error banners. */
 fun Throwable.userMessage(): String = when (this) {
     is HttpError -> when {
-        isRegionBlock -> "This venue refuses connections from your region (HTTP $code)."
-        code == 429 || code == 418 -> "Rate limited by the venue. Try again in a minute."
-        code >= 500 -> "The venue is having problems (HTTP $code)."
-        else -> "Request failed (HTTP $code)."
+        isRegionBlock -> tr("This venue refuses connections from your region (HTTP $code).", "Bu borsa bölgenden gelen bağlantıları reddediyor (HTTP $code).")
+        code == 429 || code == 418 -> tr("Rate limited by the venue. Try again in a minute.", "Borsanın istek sınırına ulaşıldı. Bir dakika sonra yeniden dene.")
+        code >= 500 -> tr("The venue is having problems (HTTP $code).", "Borsada bir sorun var (HTTP $code).")
+        else -> tr("Request failed (HTTP $code).", "İstek başarısız (HTTP $code).")
     }
-    is java.net.UnknownHostException -> "No internet connection."
-    is java.net.SocketTimeoutException -> "The venue did not answer in time."
-    is IOException -> "Network error: ${message ?: "connection lost"}"
+    is java.net.UnknownHostException -> tr("No internet connection.", "İnternet bağlantısı yok.")
+    is java.net.SocketTimeoutException -> tr("The venue did not answer in time.", "Borsa zamanında yanıt vermedi.")
+    is IOException -> tr("Network error: ${message ?: "connection lost"}", "Ağ hatası: ${message ?: "bağlantı koptu"}")
     else -> message ?: javaClass.simpleName
 }

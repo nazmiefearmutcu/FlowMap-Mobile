@@ -1,5 +1,7 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.ResizableBox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +53,7 @@ import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 import kotlinx.coroutines.delay
 
 private val minSizes = listOf(0.0, 10_000.0, 100_000.0, 1_000_000.0)
-private val minLabels = listOf("All sizes", "≥ $10K", "≥ $100K", "≥ $1M")
+private val minLabels get() = listOf(tr("All sizes", "Tüm büyüklükler"), "≥ $10K", "≥ $100K", "≥ $1M")
 
 /** Live forced liquidations across Binance and Bybit, since the feed started. */
 @Composable
@@ -69,26 +71,26 @@ fun LiqDataScreen() {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Liquidations", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text(tr("Liquidations", "Likidasyonlar"), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
                         ProvenanceBadge(Provenance.LIVE, extra = Venue.entries.joinToString(" ") { v -> v.short + if (st.connected[v] == true) " ●" else " ○" })
                     }
-                    Text("Since ${Fmt.timeMin(st.since)} (${Fmt.ago(st.since, now).removeSuffix(" ago")})" + if (st.hadPause) " · excludes time in background" else "", color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Since ${Fmt.timeMin(st.since)} (${Fmt.ago(st.since, now).removeSuffix(" ago")})", "${Fmt.timeMin(st.since)} itibarıyla (${Fmt.ago(st.since, now).removeSuffix(" ago")})") + if (st.hadPause) tr(" · excludes time in background", " · arka planda geçen süre hariç") else "", color = Fm.textDim, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     Row {
-                        LabeledValue("Total", Fmt.usd(st.totals.totalUsd), Modifier.weight(1f))
-                        LabeledValue("Longs", Fmt.usd(st.totals.longUsd), Modifier.weight(1f), valueColor = Fm.sell)
-                        LabeledValue("Shorts", Fmt.usd(st.totals.shortUsd), Modifier.weight(1f), valueColor = Fm.buy)
+                        LabeledValue(tr("Total", "Toplam"), Fmt.usd(st.totals.totalUsd), Modifier.weight(1f))
+                        LabeledValue(tr("Longs", "Long'lar"), Fmt.usd(st.totals.longUsd), Modifier.weight(1f), valueColor = Fm.sell)
+                        LabeledValue(tr("Shorts", "Short'lar"), Fmt.usd(st.totals.shortUsd), Modifier.weight(1f), valueColor = Fm.buy)
                     }
                     Spacer(Modifier.height(10.dp))
                     val share = if (st.totals.totalUsd > 0) (st.totals.longUsd / st.totals.totalUsd).toFloat() else 0.5f
                     SplitBar(share, Fm.sell, Fm.buy)
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        Text("Longs ${Fmt.pct(share * 100.0, 1, false)}", color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Text("Shorts ${Fmt.pct((1 - share) * 100.0, 1, false)}", color = Fm.textDim, fontSize = 12.sp)
+                        Text(tr("Longs ${Fmt.pct(share * 100.0, 1, false)}", "Long ${Fmt.pct(share * 100.0, 1, false)}"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(tr("Shorts ${Fmt.pct((1 - share) * 100.0, 1, false)}", "Short ${Fmt.pct((1 - share) * 100.0, 1, false)}"), color = Fm.textDim, fontSize = 12.sp)
                     }
                     st.totals.largest?.let { l ->
                         Spacer(Modifier.height(8.dp))
-                        Text("Largest: ${l.symbol} ${if (l.longLiquidated) "long" else "short"} ${Fmt.usd(l.usd)} on ${l.venue.short}", color = Fm.yellow, fontSize = 13.sp)
+                        Text(tr("Largest: ${l.symbol} ${if (l.longLiquidated) "long" else "short"} ${Fmt.usd(l.usd)} on ${l.venue.short}", "En büyük: ${l.symbol} ${if (l.longLiquidated) "long" else "short"} ${Fmt.usd(l.usd)} · ${l.venue.short}"), color = Fm.yellow, fontSize = 13.sp)
                     }
                 }
             }
@@ -96,15 +98,17 @@ fun LiqDataScreen() {
         item {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Column {
-                    Text("Last 60 minutes", color = Fm.text, fontWeight = FontWeight.SemiBold)
-                    Text("Shorts liquidated above, longs below", color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Last 60 minutes", "Son 60 dakika"), color = Fm.text, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Shorts liquidated above, longs below", "Üstte likide olan short'lar, altta long'lar"), color = Fm.textDim, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
-                    MinuteBars(st.minuteLong, st.minuteShort, Modifier.fillMaxWidth().height(120.dp))
+                    ResizableBox("liqdata.minutes", 120.dp, Modifier.fillMaxWidth(), minHeight = 70.dp, maxHeight = 520.dp) {
+                        MinuteBars(st.minuteLong, st.minuteShort, Modifier.fillMaxSize())
+                    }
                 }
             }
         }
         if (st.bySymbol.isNotEmpty()) {
-            item { SectionTitle("By symbol") }
+            item { SectionTitle(tr("By symbol", "Sembole göre")) }
             items(st.bySymbol.take(8), key = { "s" + it.first }) { (sym, t) ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(sym.removeSuffix("USDT"), color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(70.dp))
@@ -116,15 +120,15 @@ fun LiqDataScreen() {
             }
         }
         item {
-            SectionTitle("Live feed")
-            FilterChipRow(listOf("All", "BTC", "ETH", "SOL"), setOf(symbolFilter), { symbolFilter = it }, Modifier.padding(horizontal = 12.dp))
+            SectionTitle(tr("Live feed", "Canlı akış"))
+            FilterChipRow(listOf(tr("All", "Tümü"), "BTC", "ETH", "SOL"), setOf(symbolFilter), { symbolFilter = it }, Modifier.padding(horizontal = 12.dp))
             Spacer(Modifier.height(8.dp))
             FilterChipRow(minLabels, setOf(minIdx), { minIdx = it }, Modifier.padding(horizontal = 12.dp))
             Spacer(Modifier.height(4.dp))
         }
         if (list.isEmpty()) item {
             Text(
-                "Waiting for liquidations… Venues publish them live only, so this list starts empty and fills as positions are closed.",
+                tr("Waiting for liquidations… Venues publish them live only, so this list starts empty and fills as positions are closed.", "Likidasyonlar bekleniyor… Borsalar bunları yalnızca canlı yayınlar; liste boş başlar ve pozisyonlar kapandıkça dolar."),
                 color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(16.dp),
             )
         }

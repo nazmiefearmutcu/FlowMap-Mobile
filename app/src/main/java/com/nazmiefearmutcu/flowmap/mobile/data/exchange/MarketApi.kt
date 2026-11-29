@@ -24,6 +24,9 @@ interface MarketApi {
 
     suspend fun tickers(): List<Ticker>
 
+    /** One symbol's 24 h statistics with mark price, index price, funding and open interest. */
+    suspend fun ticker(symbol: String): Ticker
+
     suspend fun fundingHistory(symbol: String, limit: Int = 200): List<FundingPoint>
 
     /** Ratio kinds this venue publishes. */

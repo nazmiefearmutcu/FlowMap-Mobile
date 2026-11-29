@@ -47,6 +47,33 @@ class ChartViewport {
     var plotW = 1f
     var plotH = 1f
 
+    /**
+     * Logarithmic price axis: [yMin]/[yMax] then hold ln(price). Every price conversion below goes
+     * through [toSpace]/[fromSpace], so callers keep working in prices.
+     */
+    var logY = false
+        set(v) { if (field != v) { field = v; revision++ } }
+
+    /** Upside-down price axis (higher prices lower on screen). */
+    var invertY = false
+        set(v) { if (field != v) { field = v; revision++ } }
+
+    fun toSpace(p: Double): Double = if (logY) kotlin.math.ln(kotlin.math.max(p, 1e-12)) else p
+    fun fromSpace(y: Double): Double = if (logY) kotlin.math.exp(y) else y
+
+    /** Lowest and highest price on screen. */
+    val priceMin: Double get() = fromSpace(yMin)
+    val priceMax: Double get() = fromSpace(yMax)
+
+    /** Fits the price axis to [lo, hi] with [pad] fractional padding (in axis space). */
+    fun setPriceRange(lo: Double, hi: Double, pad: Double = 0.08) {
+        if (lo.isNaN() || hi.isNaN()) return
+        val a = toSpace(minOf(lo, hi))
+        val b = toSpace(maxOf(lo, hi))
+        val span = if (b - a <= 0) (if (logY) 0.01 else kotlin.math.max(1e-9, kotlin.math.abs(a) * 0.01)) else b - a
+        setY(a - span * pad, b + span * pad)
+    }
+
     val xSpan: Double get() = xMax - xMin
     val ySpan: Double get() = yMax - yMin
 
@@ -65,14 +92,18 @@ class ChartViewport {
     }
 
     fun xToPx(t: Double): Float = ((t - xMin) / xSpan * plotW).toFloat()
-    fun yToPx(p: Double): Float = ((yMax - p) / ySpan * plotH).toFloat()
+    fun yToPx(p: Double): Float {
+        val f = ((yMax - toSpace(p)) / ySpan * plotH).toFloat()
+        return if (invertY) plotH - f else f
+    }
     fun pxToX(px: Float): Double = xMin + px / plotW * xSpan
-    fun pxToY(py: Float): Double = yMax - py / plotH * ySpan
+    fun pxToY(py: Float): Double = fromSpace(pxToSpace(py))
+    private fun pxToSpace(py: Float): Double = yMax - (if (invertY) plotH - py else py) / plotH * ySpan
 
     /** Moves the content by (dx, dy) pixels — the finger's movement. */
     fun pan(dx: Float, dy: Float) {
         val tx = -dx / plotW * xSpan
-        val ty = dy / plotH * ySpan
+        val ty = (if (invertY) -dy else dy) / plotH * ySpan
         if (dx != 0f) {
             xMin += tx; xMax += tx
             // Any deliberate horizontal pan leaves the live edge (the gesture layer filters drift),
@@ -101,10 +132,11 @@ class ChartViewport {
             clampX()
         }
         if (fy != 1f && fy > 0f) {
-            val anchor = pxToY(ay)
+            val anchor = pxToSpace(ay)
             val mid = (yMin + yMax) / 2
-            val minSpan = max(1e-12, mid * minYSpanFraction)
-            val span = (ySpan / fy).coerceIn(minSpan, mid * 4)
+            val minSpan = if (logY) minYSpanFraction else max(1e-12, kotlin.math.abs(mid) * minYSpanFraction)
+            val maxSpan = if (logY) 8.0 else max(minSpan, kotlin.math.abs(mid) * 4)
+            val span = (ySpan / fy).coerceIn(minSpan, maxSpan)
             val frac = (anchor - yMin) / ySpan
             yMin = anchor - frac * span
             yMax = yMin + span

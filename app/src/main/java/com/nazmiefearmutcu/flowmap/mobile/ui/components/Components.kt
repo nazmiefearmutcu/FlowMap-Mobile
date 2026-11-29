@@ -1,5 +1,6 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.components
 
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -167,7 +168,7 @@ fun ProvenanceBadge(p: Provenance, modifier: Modifier = Modifier, extra: String?
         Provenance.ESTIMATE -> Fm.yellow
     }
     Row(
-        modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.55f)).border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+        modifier.clip(RoundedCornerShape(6.dp)).background(Fm.surface.copy(alpha = 0.78f)).border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -202,7 +203,7 @@ fun ErrorBanner(message: String, onRetry: (() -> Unit)? = null, modifier: Modifi
         Icon(Icons.Default.ErrorOutline, null, tint = Fm.red, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(message, color = Fm.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry", color = Fm.cyan) }
+        if (onRetry != null) TextButton(onClick = onRetry) { Text(tr("Retry", "Yeniden dene"), color = Fm.cyan) }
     }
 }
 

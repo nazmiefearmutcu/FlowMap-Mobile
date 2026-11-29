@@ -27,6 +27,15 @@ object Fmt {
         return String.format(loc, "%,.${decimals}f", p)
     }
 
+    /** A share price as brokers show it: two decimals (four below one dollar). */
+    fun money(p: Double): String {
+        if (p.isNaN() || p.isInfinite()) return "—"
+        return if (abs(p) >= 1 || p == 0.0) String.format(loc, "%,.2f", p) else String.format(loc, "%.4f", p)
+    }
+
+    /** A change in a share price: always two decimals. */
+    fun moneyDelta(d: Double): String = if (d.isNaN()) "—" else String.format(loc, "%,.2f", d)
+
     /** Axis label: same as [price] but drops decimals once ticks are wide enough. */
     fun axisPrice(p: Double, step: Double): String {
         if (step <= 0.0) return price(p)
@@ -66,9 +75,28 @@ object Fmt {
     fun ratio(v: Double): String = String.format(loc, "%.2f", v)
 
     private val fmtCache = HashMap<String, SimpleDateFormat>()
+
+    /** Zone for every timestamp and chart axis; set from the time-zone preference. */
+    @Volatile
+    var timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+        set(value) {
+            synchronized(fmtCache) { fmtCache.clear() }
+            field = value
+        }
+
+    /** Locale of month and day names in dates (numbers always use the US format). */
+    @Volatile
+    var dateLocale: Locale = Locale.US
+        set(value) {
+            synchronized(fmtCache) { fmtCache.clear() }
+            field = value
+        }
+
     private fun fmt(pattern: String): SimpleDateFormat = synchronized(fmtCache) {
-        fmtCache.getOrPut(pattern) { SimpleDateFormat(pattern, loc) }
+        fmtCache.getOrPut(pattern) { SimpleDateFormat(pattern, dateLocale).apply { timeZone = this@Fmt.timeZone } }
     }
+
+    fun format(pattern: String, ms: Long): String = fmt(pattern).format(Date(ms))
 
     fun dateTime(ms: Long): String = fmt("yyyy-MM-dd HH:mm").format(Date(ms))
     fun timeSec(ms: Long): String = fmt("HH:mm:ss").format(Date(ms))
@@ -85,10 +113,10 @@ object Fmt {
     fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
         val s = ((now - ms) / 1000).coerceAtLeast(0)
         return when {
-            s < 60 -> "${s}s ago"
-            s < 3600 -> "${s / 60}m ago"
-            s < 86_400 -> "${s / 3600}h ago"
-            else -> "${s / 86_400}d ago"
+            s < 60 -> tr("${s}s ago", "${s} sn önce")
+            s < 3600 -> tr("${s / 60}m ago", "${s / 60} dk önce")
+            s < 86_400 -> tr("${s / 3600}h ago", "${s / 3600} sa önce")
+            else -> tr("${s / 86_400}d ago", "${s / 86_400} gün önce")
         }
     }
 
