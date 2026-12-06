@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -39,11 +40,12 @@ enum class Accent(private val labelEn: String, val onDark: Color, val onLight: C
 /** Candle and order-flow colours. [CVD] is a blue/orange pair for colour-vision deficiency. */
 enum class ColorStyle(private val labelEn: String, val up: Color, val down: Color) {
     FRESH("Fresh", Color(0xFF2EBD85), Color(0xFFF6465D)),
-    TRADITIONAL("Traditional", Color(0xFF03A66D), Color(0xFFCF304A)),
-    CVD("Colour-blind safe", Color(0xFF3D8BFD), Color(0xFFF7931A));
+    TRADITIONAL("Traditional", Color(0xFF26A69A), Color(0xFFEF5350)),
+    CVD("Colour-blind safe", Color(0xFF3D8BFD), Color(0xFFF7931A)),
+    MONO("Monochrome", Color(0xFFE6E9F0), Color(0xFF6B7385));
 
 
-    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { FRESH -> "Canlı"; TRADITIONAL -> "Geleneksel"; CVD -> "Renk körü dostu" })
+    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { FRESH -> "Canlı"; TRADITIONAL -> "Geleneksel"; CVD -> "Renk körü dostu"; MONO -> "Tek renk" })
 }
 
 /** Every colour the app draws with. One instance per theme; [Fm] reads the active one. */
@@ -97,11 +99,14 @@ object Palettes {
         tooltipBg = Color(0xF7FFFFFF), grid = Color.Black.copy(alpha = 0.07f), crosshair = Color.Black.copy(alpha = 0.6f), ink = Color(0xFF13161F),
     )
 
-    fun build(mode: ThemeMode, accent: Accent, systemDark: Boolean): FmPalette = when (mode) {
-        ThemeMode.DARK -> dark(accent)
-        ThemeMode.LIGHT -> light(accent)
-        ThemeMode.BLACK -> black(accent)
-        ThemeMode.SYSTEM -> if (systemDark) dark(accent) else light(accent)
+    fun build(mode: ThemeMode, accent: Accent, systemDark: Boolean, customAccent: Color? = null): FmPalette {
+        val p = when (mode) {
+            ThemeMode.DARK -> dark(accent)
+            ThemeMode.LIGHT -> light(accent)
+            ThemeMode.BLACK -> black(accent)
+            ThemeMode.SYSTEM -> if (systemDark) dark(accent) else light(accent)
+        }
+        return if (customAccent != null) p.copy(accent = customAccent) else p
     }
 }
 
@@ -124,6 +129,9 @@ object Fm {
     internal var palette by mutableStateOf(Palettes.dark(Accent.CYAN))
     internal var style by mutableStateOf(ColorStyle.FRESH)
     internal var redUp by mutableStateOf(false)
+    /** User-picked candle colours; [Color.Unspecified] follows [style]. */
+    internal var customUp by mutableStateOf(Color.Unspecified)
+    internal var customDown by mutableStateOf(Color.Unspecified)
 
     val dark: Boolean get() = palette.dark
     val bg: Color get() = palette.bg
@@ -150,9 +158,11 @@ object Fm {
     val ink: Color get() = palette.ink
 
     /** Rising price, bids, aggressive buys. Follows the colour-style and up-colour preferences. */
-    val buy: Color get() = if (redUp) style.down else style.up
+    val buy: Color get() = if (redUp) baseDown else baseUp
     /** Falling price, asks, aggressive sells. */
-    val sell: Color get() = if (redUp) style.up else style.down
+    val sell: Color get() = if (redUp) baseUp else baseDown
+    private val baseUp: Color get() = customUp.takeOrElse { style.up }
+    private val baseDown: Color get() = customDown.takeOrElse { style.down }
     val up: Color get() = buy
     val down: Color get() = sell
 
@@ -161,11 +171,13 @@ object Fm {
     val num = TextStyle(fontFeatureSettings = "tnum")
 
     /** Applies a theme without making the caller's composition depend on the previous one. */
-    fun apply(p: FmPalette, s: ColorStyle, red: Boolean) {
+    fun apply(p: FmPalette, s: ColorStyle, red: Boolean, up: Color = Color.Unspecified, down: Color = Color.Unspecified) {
         Snapshot.withoutReadObservation {
             if (palette != p) palette = p
             if (style != s) style = s
             if (redUp != red) redUp = red
+            if (customUp != up) customUp = up
+            if (customDown != down) customDown = down
         }
     }
 }

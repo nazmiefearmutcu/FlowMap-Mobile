@@ -1,5 +1,64 @@
 # Changelog
 
+## 1.2.0 — 2026-12-06
+
+### Real data only
+Nothing in the app is modelled or estimated any more.
+- **Liquidation heatmap** now shows liquidations the venues reported:
+  - Gate.io's public liquidation history, about a year back, every order with size, price and time, no key needed.
+  - OKX's public 24-hour history, plus every liquidation the phone records live from Binance, Bybit and OKX.
+  - A background job downloads OKX's history every 6 hours and backfills Gate.io's year, so the record keeps growing while the app is closed.
+  - Each liquidation is a bubble on the candles (area ∝ value, red for longs, green for shorts) over the heatmap cells; the tooltip separates longs and shorts. Windows run from 6 hours to 3 months.
+  - *Pair* shows one venue (Binance, Bybit, OKX or Gate) and *Symbol* every venue combined, so the switch now changes the picture.
+- **Liquidation map** shows real open positions on Hyperliquid at the exact liquidation prices the exchange computes (public on chain):
+  - Positions come from the ~700 most active accounts.
+  - Bars are stacked by each position's own leverage.
+  - The screen says how much of the open interest the scanned accounts cover.
+- **Liq Data** shows recorded liquidations per minute (last hour), per hour (last 24 h) or per day (last 30 days), including every Gate.io contract, with totals, a per-coin ranking and tap-to-read bars. It no longer stops at 60 minutes.
+- **Order-book heatmap history** before the live recording is the value actually traded at each price (the venue's own trades), instead of a profile spread over candles.
+- The model selector and every "estimate" badge are gone.
+
+### Added
+- **Market selector on Home** (top right): Crypto, Nasdaq, NYSE or NYSE American.
+  - For US exchanges the overview shows CNN's stock-market Fear & Greed Index, breadth of every listed stock, the exchange's indices, favourites and the top gainers, losers and most traded stocks (Nasdaq.com).
+  - Funding lists the venues' stock perpetuals.
+  - The crypto venue moved to *Profile › Data*.
+- **Live Home**: perpetual prices and 24 h changes update every second from Binance's all-market stream (Bybit every 3 s) and flash green or red on each change. US stocks refresh every 15–30 s.
+- **Customisable overview**: show, hide and reorder Fear & Greed and breadth, indices or majors, favourites, liquidations, gainers, losers and most traded. Favourites (perpetuals and stocks) appear on the overview.
+- **Markets**:
+  - A *Filter* button picks the market (crypto perpetuals, or every stock of Nasdaq, NYSE or NYSE American, 4 000+ on Nasdaq alone), one of your lists, and stock sectors.
+  - A *Sort* button orders by volume, change, price, funding, market cap or name, high to low or low to high.
+  - *Customize* switches the heat tiles and picks the second column.
+- **Search**: a company name lists the stock first and its perpetual right under it ("Nvidia" → NVDA, then NVDAUSDT).
+- **1-second chart** for perpetuals, built on the phone from the venue's trades (no venue serves 1 s futures candles).
+- **Extended hours on stock charts**: *Chart settings › Trading session* shows or hides pre-market and after hours. *Session bands* (switchable) shade the extended hours and draw a line at each session edge.
+- **Chart colours** in *Chart settings*: rising, falling, background, grid, line and crosshair, each with a colour picker (presets, hue, saturation, brightness, hex) and a theme-default reset.
+- **Your own colours** in *Profile*:
+  - A custom accent colour.
+  - Rising and falling colours picked from the swatches.
+  - A fourth candle style (*Monochrome*).
+  - A candle preview.
+  - The accent now colours the bottom bar, tabs and segmented controls, so a change is visible everywhere.
+- **News**:
+  - Pictures from the feeds, or the article's own share image.
+  - Each story opens in the app with its full text when the feed carries it, plus every other publisher's report.
+  - A sort button: most important first, newest, oldest, most sources, most positive, most negative.
+  - A filter button: categories and tone.
+  - New sources: CryptoSlate, Bitcoin Magazine, Investing.com (stocks and crypto), Benzinga and CNBC Technology.
+  - Tone uses finance phrase rules with negation ("rate cut", "misses estimates", "fails to rally"), so positive and negative stories separate correctly.
+- **Choices are kept**: the open tab, the Home sub-tab, the Liq Map tab, scope, venue and range, Markets filter, sort and columns, and News sort and filter all survive tab switches and restarts.
+- The Liq Map chart is resized with the grip above it (up to almost the whole screen) and no longer sits fixed at the bottom.
+
+### Changed
+- **Two-finger zoom locks to an axis.**
+  - Fingers placed one above the other zoom price only; side by side, time only.
+  - Otherwise the dominant spread decides, and only a clearly diagonal pinch zooms both.
+  - A two-finger drag never zooms.
+- The grid on the Pro chart is about twice as visible, and its colour can be set.
+- Heatmaps are always drawn smooth: the *Pixel* style was removed. The colour ramp in *Profile* is shown as gradient previews with real names (Viridis, FlowMap, Inferno, Ice).
+- *Traditional* candle colours are now clearly different from *Fresh*.
+- The *Gestures* section was removed from *Profile*.
+
 ## 1.1.0 — 2026-11-29
 
 ### Added

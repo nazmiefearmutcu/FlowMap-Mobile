@@ -12,7 +12,7 @@ import com.nazmiefearmutcu.flowmap.mobile.data.stream.BybitStreams
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.StreamEvent
 import com.nazmiefearmutcu.flowmap.mobile.data.userMessage
 import com.nazmiefearmutcu.flowmap.mobile.engine.CandleFold
-import com.nazmiefearmutcu.flowmap.mobile.engine.CandleHeatmap
+import com.nazmiefearmutcu.flowmap.mobile.engine.TradeHeatmap
 import com.nazmiefearmutcu.flowmap.mobile.engine.DepthHeatmap
 import com.nazmiefearmutcu.flowmap.mobile.engine.OrderBook
 import com.nazmiefearmutcu.flowmap.mobile.engine.TradeAccumulator
@@ -72,9 +72,12 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
     private val _state = MutableStateFlow(LiveState(venue, symbol))
     val state: StateFlow<LiveState> = _state.asStateFlow()
 
-    private val _backfill = MutableStateFlow<CandleHeatmap?>(null)
-    /** Heatmap history before recording began, reconstructed from 1-minute candles (an estimate). */
-    val backfill: StateFlow<CandleHeatmap?> = _backfill.asStateFlow()
+    private val _backfill = MutableStateFlow<TradeHeatmap?>(null)
+    /** Heatmap history before recording began: the value traded at each price (real trades). */
+    val backfill: StateFlow<TradeHeatmap?> = _backfill.asStateFlow()
+    /** The venue's trades from REST (latest pages) plus every streamed trade, for [backfill]. */
+    private val historyTrades = ArrayList<com.nazmiefearmutcu.flowmap.mobile.data.Trade>()
+    @Volatile private var tradesLoaded = false
 
     // Binance sequencing
     private var synced = false
@@ -231,6 +234,7 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                 backfillFrom = null
                 historyLoaded = true
             }
+            if (!tradesLoaded) loadTrades()
             buildBackfill()
             publish()
             // A gap in the 1m stream also left the higher-timeframe candles short: reload them too.
@@ -242,7 +246,45 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
         }
     }
 
-    /** Rebuilds the candle history up to the first recorded column (or now, before recording starts). */
+    /**
+     * The venue's latest trades for the heatmap history: Binance pages back by trade id (up to
+     * 10 000 trades), Bybit serves its latest 1 000. Real prints only.
+     */
+    private suspend fun loadTrades() {
+        val got = ArrayList<com.nazmiefearmutcu.flowmap.mobile.data.Trade>()
+        try {
+            if (venue == Venue.BINANCE) {
+                var fromId: Long? = null
+                for (page in 0 until 10) {
+                    val url = "https://fapi.binance.com/fapi/v1/aggTrades?symbol=$symbol&limit=1000" + (fromId?.let { "&fromId=$it" } ?: "")
+                    val a = org.json.JSONArray(com.nazmiefearmutcu.flowmap.mobile.data.Http.get(url))
+                    if (a.length() == 0) break
+                    var oldest = Long.MAX_VALUE
+                    for (i in 0 until a.length()) {
+                        val o = a.getJSONObject(i)
+                        oldest = minOf(oldest, o.getLong("a"))
+                        got += com.nazmiefearmutcu.flowmap.mobile.data.Trade(o.getLong("T"), o.getString("p").toDouble(), o.getString("q").toDouble(), !o.getBoolean("m"))
+                    }
+                    if (oldest <= 1000) break
+                    fromId = oldest - 1000
+                }
+            } else {
+                val o = org.json.JSONObject(com.nazmiefearmutcu.flowmap.mobile.data.Http.get("https://api.bybit.com/v5/market/recent-trade?category=linear&symbol=$symbol&limit=1000"))
+                val l = o.getJSONObject("result").getJSONArray("list")
+                for (i in 0 until l.length()) l.getJSONObject(i).let { got += com.nazmiefearmutcu.flowmap.mobile.data.Trade(it.getString("time").toLong(), it.getString("price").toDouble(), it.getString("size").toDouble(), it.getString("side") == "Buy") }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        synchronized(lock) {
+            val seen = historyTrades.map { it.t to it.price }.toHashSet()
+            historyTrades.addAll(0, got.filter { (it.t to it.price) !in seen }.sortedBy { it.t })
+            tradesLoaded = true
+        }
+    }
+
+    /** Rebuilds the traded-value history up to the first recorded column (or now, before recording starts). */
     @Synchronized
     private fun buildBackfill() {
         val (cs, until, tf) = synchronized(lock) {
@@ -252,10 +294,10 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                 timeframe,
             )
         }
+        val trades = synchronized(lock) { ArrayList(historyTrades) }
         val prev = _backfill.value
-        val closed = cs.count { it.t + tf.ms <= until }
-        if (prev != null && prev.until == until && prev.colDurationMs == tf.ms && prev.cols == closed) return
-        _backfill.value = CandleHeatmap.from(cs, until, intervalMs = tf.ms)
+        if (prev != null && prev.until == until && prev.colDurationMs == tf.ms && prev.trades == trades.count { it.t < until }) return
+        _backfill.value = TradeHeatmap.from(trades, until, intervalMs = tf.ms)
     }
 
     private fun handle(ev: StreamEvent) {
@@ -288,6 +330,8 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
             }
             is StreamEvent.Depth -> onDepth(ev)
             is StreamEvent.Trades -> synchronized(lock) {
+                historyTrades.addAll(ev.list)
+                if (historyTrades.size > 300_000) historyTrades.subList(0, historyTrades.size - 300_000).clear()
                 for (t in ev.list) {
                     acc.add(t.price, t.qty, t.buyerIsTaker)
                     recentTrades.addFirst(t)
@@ -305,7 +349,7 @@ class LiveMarketSession(val venue: Venue, val symbol: String) {
                 foldIntoTimeframe(c)
                 dirty = true
             }
-            is StreamEvent.Liq -> Unit
+            is StreamEvent.Liq, is StreamEvent.Raw -> Unit
         }
     }
 

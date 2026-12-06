@@ -1,5 +1,7 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.chart
 
+import com.nazmiefearmutcu.flowmap.mobile.data.stocks.YahooStocks
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
@@ -122,7 +124,11 @@ class ProChartViewModel : ViewModel() {
 
     private fun obtain(v: Venue, sym: String, iv: Interval, ext: Boolean): ChartFeed {
         val k = key(v, sym, iv, ext)
-        val f = cache.remove(k) ?: (if (isStock(sym)) StockFeed(stockTicker(sym), iv, ext) else ProFeed(v, sym, iv))
+        val f = cache.remove(k) ?: when {
+            isStock(sym) -> StockFeed(stockTicker(sym), YahooStocks.nearest(iv), ext)
+            iv == Interval.S1 -> com.nazmiefearmutcu.flowmap.mobile.data.pro.SecondFeed(v, sym)
+            else -> ProFeed(v, sym, iv)
+        }
         cache[k] = f
         while (cache.size > KEEP) {
             val oldest = cache.keys.first()

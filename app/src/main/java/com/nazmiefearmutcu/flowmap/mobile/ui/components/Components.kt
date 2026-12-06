@@ -63,13 +63,16 @@ fun TopTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier
     ) {
         tabs.forEachIndexed { i, t ->
             val sel = i == selected
-            Text(
-                t,
-                color = if (sel) Fm.text else Fm.textDim,
-                fontSize = if (sel) 24.sp else 18.sp,
-                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onSelect(i) }.padding(vertical = 6.dp),
-            )
+            Column(Modifier.clip(RoundedCornerShape(6.dp)).clickable { onSelect(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    t,
+                    color = if (sel) Fm.text else Fm.textDim,
+                    fontSize = if (sel) 24.sp else 18.sp,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 3.dp),
+                )
+                Box(Modifier.width(28.dp).height(3.dp).clip(RoundedCornerShape(50)).background(if (sel) Fm.cyan else Color.Transparent))
+            }
         }
     }
 }
@@ -84,7 +87,7 @@ fun PillTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
                 Modifier.clip(RoundedCornerShape(50)).background(if (sel) Fm.surfaceHigh else Color.Transparent)
                     .clickable { onSelect(i) }.padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
-                Text(t, color = if (sel) Fm.text else Fm.textDim, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textDecoration = if (sel) TextDecoration.Underline else null)
+                Text(t, color = if (sel) Fm.cyan else Fm.textDim, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
         }
     }
@@ -101,7 +104,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                 Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(bg).clickable { onSelect(i) }
                     .heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(o, color = if (sel) Fm.text else Fm.textDim, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1) }
+            ) { Text(o, color = if (sel) Fm.cyan else Fm.textDim, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 15.sp, maxLines = 1) }
         }
     }
 }

@@ -1,28 +1,26 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.liq
 
-import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nazmiefearmutcu.flowmap.mobile.core.tr
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
 import com.nazmiefearmutcu.flowmap.mobile.data.Candle
 import com.nazmiefearmutcu.flowmap.mobile.data.Interval
+import com.nazmiefearmutcu.flowmap.mobile.data.Venue
+import com.nazmiefearmutcu.flowmap.mobile.data.exchange.HlCoinPositions
+import com.nazmiefearmutcu.flowmap.mobile.data.exchange.Hyperliquid
+import com.nazmiefearmutcu.flowmap.mobile.data.exchange.Okx
+import com.nazmiefearmutcu.flowmap.mobile.data.live.LiqSource
+import com.nazmiefearmutcu.flowmap.mobile.data.live.liqBase
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.BinanceStreams
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.BybitStreams
 import com.nazmiefearmutcu.flowmap.mobile.data.stream.StreamEvent
-import com.nazmiefearmutcu.flowmap.mobile.data.OiPoint
-import com.nazmiefearmutcu.flowmap.mobile.data.Venue
-import com.nazmiefearmutcu.flowmap.mobile.data.exchange.Venues
 import com.nazmiefearmutcu.flowmap.mobile.data.userMessage
-import com.nazmiefearmutcu.flowmap.mobile.engine.LiqHeatmap
-import com.nazmiefearmutcu.flowmap.mobile.engine.LiqHeatmapEngine
-import com.nazmiefearmutcu.flowmap.mobile.engine.LiqModel
+import com.nazmiefearmutcu.flowmap.mobile.engine.ObservedLiqField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,187 +31,180 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class TimeRange(private val labelEn: String, val ms: Long, val interval: Interval) {
-    H12("12 h", 12 * 3_600_000L, Interval.M1),
-    H24("24 h", 24 * 3_600_000L, Interval.M3),
-    D3("3 d", 3 * 86_400_000L, Interval.M5),
-    W1("1 w", 7 * 86_400_000L, Interval.M15),
-    W2("2 w", 14 * 86_400_000L, Interval.M30),
-    MO1("1 mo", 30 * 86_400_000L, Interval.H1),
-    MO3("3 mo", 90 * 86_400_000L, Interval.H2),
-    MO6("6 mo", 182 * 86_400_000L, Interval.H4),
-    Y1("1 y", 365 * 86_400_000L, Interval.H12);
+/** Window of the liquidation heatmap and its column size. */
+enum class TimeRange(private val labelEn: String, private val labelTr: String, val ms: Long, val interval: Interval) {
+    H6("6 h", "6 sa", 6 * 3_600_000L, Interval.M1),
+    H12("12 h", "12 sa", 12 * 3_600_000L, Interval.M3),
+    H24("24 h", "24 sa", 24 * 3_600_000L, Interval.M5),
+    D3("3 d", "3 gün", 3 * 86_400_000L, Interval.M15),
+    W1("1 w", "1 hf", 7 * 86_400_000L, Interval.H1),
+    MO1("1 mo", "1 ay", 30 * 86_400_000L, Interval.H4),
+    MO3("3 mo", "3 ay", 90 * 86_400_000L, Interval.H12);
 
-
-    val label: String get() = com.nazmiefearmutcu.flowmap.mobile.core.tr(labelEn, when (this) { H12 -> "12 sa"; H24 -> "24 sa"; D3 -> "3 gün"; W1 -> "1 hf"; W2 -> "2 hf"; MO1 -> "1 ay"; MO3 -> "3 ay"; MO6 -> "6 ay"; Y1 -> "1 yıl" })
+    val label: String get() = tr(labelEn, labelTr)
 }
 
-/** "Pair" = one venue's contract; "Symbol" = open interest of every supported venue combined. */
+/** "Pair" = one venue's liquidations; "Symbol" = every venue's liquidations of the coin combined. */
 enum class Scope { PAIR, SYMBOL }
 
 data class LiqMapUi(
     val symbol: String = "BTCUSDT",
     val venue: Venue = Venue.BINANCE,
-    val scope: Scope = Scope.PAIR,
-    val model: LiqModel = LiqModel.MODEL_1,
-    val range: TimeRange = TimeRange.MO3,
+    val scope: Scope = Scope.SYMBOL,
+    /** The venue whose liquidations "Pair" shows. */
+    val source: LiqSource = LiqSource.OKX,
+    val range: TimeRange = TimeRange.H24,
     val loading: Boolean = true,
     val error: String? = null,
-    val heatmap: LiqHeatmap? = null,
-    /** The request (symbol|scope|range|venue) [heatmap] answers; views key their state on it. */
-    val heatmapKey: String = "",
-    /** Venues whose open interest went into the model. */
-    val oiVenues: List<Venue> = emptyList(),
+    val field: ObservedLiqField? = null,
+    /** The request (symbol|scope|source|range) [field] answers; views key their state on it. */
+    val fieldKey: String = "",
+    /** Oldest recorded liquidation of this coin (and source) on the phone, 0 when none. */
+    val recordedFrom: Long = 0L,
     val updatedAt: Long = 0L,
+    val positions: HlCoinPositions? = null,
+    val positionsLoading: Boolean = false,
+    val positionsError: String? = null,
 )
 
+/**
+ * Liq Map: (1) a heatmap of the liquidations venues actually reported, from the phone's archive
+ * (Binance, Bybit and OKX live streams plus OKX's 24-hour history), drawn over the venue's candles;
+ * (2) a liquidation map of real open positions on Hyperliquid at their exact liquidation prices.
+ * Nothing is modelled or estimated.
+ */
 class LiqMapViewModel : ViewModel() {
     private val settings = AppGraph.settings
-    private val _ui = MutableStateFlow(LiqMapUi(symbol = settings.symbol.value, venue = settings.venue.value))
+    private val _ui = MutableStateFlow(
+        LiqMapUi(
+            symbol = settings.symbol.value, venue = settings.venue.value,
+            scope = Scope.entries.getOrElse(settings.uiInt("liq.scope", Scope.SYMBOL.ordinal)) { Scope.SYMBOL },
+            source = LiqSource.entries.getOrElse(settings.uiInt("liq.source", LiqSource.OKX.ordinal)) { LiqSource.OKX },
+            range = TimeRange.entries.getOrElse(settings.uiInt("liq.range", TimeRange.H24.ordinal)) { TimeRange.H24 },
+        ),
+    )
     val ui: StateFlow<LiqMapUi> = _ui.asStateFlow()
 
-    /** Data of the last completed load, tagged with the request it answers. */
-    private class Loaded(
-        val base: String,
-        val request: String,
-        val venue: Venue,
-        val oiVenues: List<Venue>,
-        val candles: List<Candle>,
-        val oi: List<OiPoint>,
-        val intervalMs: Long,
-    )
-
-    private var loaded: Loaded? = null
-
     private val _live = MutableStateFlow<Candle?>(null)
-    /** The forming candle of the shown heatmap's interval, streamed live between refreshes. */
+    /** The forming candle of the shown interval, streamed live. */
     val live: StateFlow<Candle?> = _live.asStateFlow()
     private var liveJob: Job? = null
     private var liveKey = ""
-
-    /** (Re)subscribes the live candle for the market and interval the heatmap shows. */
-    private fun followLive(venue: Venue, symbol: String, interval: Interval) {
-        val key = "$venue|$symbol|$interval"
-        if (key == liveKey && liveJob?.isActive == true) return
-        liveKey = key
-        liveJob?.cancel()
-        _live.value = null
-        liveJob = viewModelScope.launch {
-            val flow = if (venue == Venue.BINANCE) BinanceStreams.klines(symbol, interval.binance) else BybitStreams.klines(symbol, interval.bybit)
-            // Streams only while the app is on screen.
-            AppGraph.foreground.collectLatest { fg ->
-                if (fg) flow.collect { ev -> if (ev is StreamEvent.Kline) _live.value = ev.candle }
-            }
-        }
-    }
     private var loadJob: Job? = null
-    private var buildJob: Job? = null
+    private var posJob: Job? = null
+    private var candles: List<Candle> = emptyList()
+    private var candlesKey = ""
+    private var candlesAt = 0L
+    private val okxSyncedAt = HashMap<String, Long>()
 
-    /** What the user asked for (symbol, scope, range); the venue that answered is added in [requestKey]. */
-    private fun baseKey(st: LiqMapUi) = "${st.symbol}|${st.scope}|${st.range}"
-    private fun requestKey(st: LiqMapUi) = "${baseKey(st)}|${st.venue}"
+    private fun key(st: LiqMapUi) = "${st.symbol}|${st.scope}|${if (st.scope == Scope.PAIR) st.source.name else "*"}|${st.range}"
 
     init {
         viewModelScope.launch {
             combine(settings.symbol, settings.venue) { s, v -> s to v }.distinctUntilChanged().collect { (s, v) ->
-                _ui.value = _ui.value.copy(symbol = s, venue = v)
+                _ui.value = _ui.value.copy(symbol = s, venue = v, positions = if (_ui.value.symbol == s) _ui.value.positions else null)
+                AppGraph.liquidations.watchBybit(s)
                 reload()
             }
         }
-        // Refresh every 2 minutes, only while the app is on screen.
+        // The archive gains new events every few seconds: redraw every 30 s while on screen.
         viewModelScope.launch {
             while (isActive) {
-                delay(120_000)
+                delay(30_000)
                 if (AppGraph.foreground.value && !_ui.value.loading) reload(silent = true)
             }
         }
     }
 
-    fun setScope(s: Scope) { if (s != _ui.value.scope) { _ui.value = _ui.value.copy(scope = s); reload() } }
-    fun setRange(r: TimeRange) { if (r != _ui.value.range) { _ui.value = _ui.value.copy(range = r); reload() } }
-    fun setModel(m: LiqModel) {
-        if (m == _ui.value.model) return
-        _ui.value = _ui.value.copy(model = m)
-        // A fetch in progress builds with whatever model is current when its data arrives.
-        if (loadJob?.isActive == true) return
-        val data = loaded ?: return
-        buildJob?.cancel()
-        buildJob = viewModelScope.launch { build(data, endsLoad = true) }
+    fun setScope(s: Scope) { if (s != _ui.value.scope) { settings.setUiInt("liq.scope", s.ordinal); _ui.value = _ui.value.copy(scope = s); reload() } }
+    fun setSource(s: LiqSource) { if (s != _ui.value.source) { settings.setUiInt("liq.source", s.ordinal); _ui.value = _ui.value.copy(source = s); reload() } }
+    fun setRange(r: TimeRange) { if (r != _ui.value.range) { settings.setUiInt("liq.range", r.ordinal); _ui.value = _ui.value.copy(range = r); reload() } }
+
+    private fun followLive(venue: Venue, symbol: String, interval: Interval) {
+        val k = "$venue|$symbol|$interval"
+        if (k == liveKey && liveJob?.isActive == true) return
+        liveKey = k
+        liveJob?.cancel()
+        _live.value = null
+        liveJob = viewModelScope.launch {
+            val flow = if (venue == Venue.BINANCE) BinanceStreams.klines(symbol, interval.binance) else BybitStreams.klines(symbol, interval.bybit)
+            AppGraph.foreground.collectLatest { fg -> if (fg) flow.collect { ev -> if (ev is StreamEvent.Kline) _live.value = ev.candle } }
+        }
     }
 
     fun reload(silent: Boolean = false) {
         loadJob?.cancel()
-        buildJob?.cancel()
         loadJob = viewModelScope.launch {
             val st = _ui.value
-            if (!silent) {
-                // A different market or window must never be drawn into with the previous heatmap.
-                val keep = st.heatmap != null && st.heatmapKey == requestKey(st)
-                _ui.value = st.copy(loading = true, error = null, heatmap = if (keep) st.heatmap else null, heatmapKey = if (keep) st.heatmapKey else "")
-            }
+            val k = key(st)
+            if (!silent) _ui.value = st.copy(loading = true, error = null, field = if (st.fieldKey == k) st.field else null, fieldKey = if (st.fieldKey == k) st.fieldKey else "")
             try {
                 val now = System.currentTimeMillis()
                 val start = now - st.range.ms
-                val interval = st.range.interval
-                val (used, cs) = AppGraph.withVenue(st.venue) { it.candles(st.symbol, interval, start, now) }
-                if (cs.size < 2) throw IllegalStateException(com.nazmiefearmutcu.flowmap.mobile.core.tr("No candles for ${st.symbol} on ${used.short}.", "${used.short} üzerinde ${st.symbol} için mum yok."))
-                val venuesForOi = if (st.scope == Scope.PAIR) listOf(used) else Venue.entries.filter { it !in AppGraph.blocked.value }
-                val series = venuesForOi.map { v ->
-                    async {
-                        v to try {
-                            Venues.api(v).openInterest(st.symbol, interval, start, now)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
+                val iv = st.range.interval
+                val ck = "${st.symbol}|${st.venue}|${st.range}"
+                if (ck != candlesKey || now - candlesAt > 120_000L) {
+                    val (used, cs) = AppGraph.withVenue(st.venue) { it.candles(st.symbol, iv, start, now) }
+                    candles = cs; candlesKey = ck; candlesAt = now
+                    _ui.value = _ui.value.copy(venue = used)
+                    followLive(used, st.symbol, iv)
+                }
+                val base = liqBase(st.symbol)
+                // OKX serves the last 24 hours: fetch what is new at most every 2 minutes.
+                val family = Okx.family(st.symbol)
+                val needOkx = st.scope == Scope.SYMBOL || st.source == LiqSource.OKX
+                if (needOkx && now - (okxSyncedAt[family] ?: 0L) > 120_000L) {
+                    runCatching { withContext(Dispatchers.IO) { Okx.sync(AppGraph.archive, family) } }
+                    okxSyncedAt[family] = now
+                }
+                // Gate.io publishes about a year of history: fetch what this window still lacks, a
+                // day and a half per pass (newest first); the 30-second refresh fetches the rest.
+                if (st.scope == Scope.SYMBOL || st.source == LiqSource.GATE) {
+                    try {
+                        withContext(Dispatchers.IO) { com.nazmiefearmutcu.flowmap.mobile.data.exchange.Gate.ensure(AppGraph.archive, com.nazmiefearmutcu.flowmap.mobile.data.exchange.Gate.contract(st.symbol), start, now, maxWindows = 36) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
                     }
-                }.map { it.await() }
-                ensureActive() // a newer request superseded this one: publish nothing
-                val data = Loaded(
-                    base = baseKey(st),
-                    request = requestKey(st.copy(venue = used)),
-                    venue = used,
-                    oiVenues = series.filter { it.second.isNotEmpty() }.map { it.first },
-                    candles = cs,
-                    oi = LiqHeatmapEngine.mergeOi(series.map { it.second }),
-                    intervalMs = interval.ms,
+                }
+                val source = if (st.scope == Scope.PAIR) st.source else null
+                val (events, recorded) = withContext(Dispatchers.IO) {
+                    AppGraph.archive.flush()
+                    AppGraph.archive.events(base, start, now, source) to AppGraph.archive.oldest(base, source)
+                }
+                val field = withContext(Dispatchers.Default) { ObservedLiqField.build(events, candles, start, now, iv.ms) }
+                if (key(_ui.value) != k) return@launch
+                _ui.value = _ui.value.copy(
+                    loading = false, field = field, fieldKey = k, recordedFrom = recorded, updatedAt = now,
+                    error = if (field == null) tr("No candles for ${st.symbol}.", "${st.symbol} için mum yok.") else null,
                 )
-                loaded = data
-                // If the model changes while building, build again with the new one: the load ends
-                // only with a heatmap that matches what the screen shows.
-                while (!build(data, endsLoad = true) && baseKey(_ui.value) == data.base) Unit
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Never leave a heatmap on screen that contradicts the model chosen meanwhile.
-                val cur = _ui.value
-                val stale = cur.heatmap != null && cur.heatmap.model != cur.model
-                _ui.value = cur.copy(loading = false, error = e.userMessage(), heatmap = if (stale) null else cur.heatmap, heatmapKey = if (stale) "" else cur.heatmapKey)
+                _ui.value = _ui.value.copy(loading = false, error = e.userMessage())
             }
         }
     }
 
-    /**
-     * Builds with the current model and publishes only if [data] still answers what the user asks for.
-     * The venue and OI badge are published together with the heatmap they describe, never before.
-     */
-    private suspend fun build(data: Loaded, endsLoad: Boolean): Boolean {
-        val model = _ui.value.model
-        val h = withContext(Dispatchers.Default) { LiqHeatmapEngine.build(data.candles, data.oi, model, data.intervalMs) }
-        currentCoroutineContext().ensureActive()
-        val now = _ui.value
-        if (baseKey(now) != data.base || now.model != model) return false
-        followLive(data.venue, now.symbol, now.range.interval)
-        _ui.value = now.copy(
-            heatmap = h,
-            heatmapKey = data.request,
-            venue = data.venue,
-            oiVenues = data.oiVenues,
-            loading = if (endsLoad) false else now.loading,
-            error = if (h == null) tr("Not enough data to build a heatmap.", "Isı haritası için yeterli veri yok.") else null,
-            updatedAt = System.currentTimeMillis(),
-        )
-        return true
+    /** Scans Hyperliquid positions for the coin (one scan serves every coin for 3 minutes). */
+    fun loadPositions(force: Boolean = false) {
+        if (posJob?.isActive == true) return
+        posJob = viewModelScope.launch {
+            _ui.value = _ui.value.copy(positionsLoading = true, positionsError = null)
+            try {
+                val base = liqBase(_ui.value.symbol)
+                var p = Hyperliquid.coin(base, force)
+                // Hyperliquid lists some small-priced coins per 1000 (kPEPE, kSHIB, kBONK).
+                if (p.markPx.isNaN() && Hyperliquid.listsCoin("k$base") == true) p = Hyperliquid.coin("k$base")
+                _ui.value = _ui.value.copy(
+                    positions = p, positionsLoading = false,
+                    positionsError = if (p.markPx.isNaN()) tr("$base is not listed on Hyperliquid, so there are no on-chain positions to show.", "$base Hyperliquid'de listelenmiyor; gösterilecek zincir üstü pozisyon yok.") else null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.value = _ui.value.copy(positionsLoading = false, positionsError = e.userMessage())
+            }
+        }
     }
 }

@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -345,8 +346,20 @@ fun ChartSettingsSheet(
     onDismiss: () -> Unit,
     stock: Boolean = false,
 ) {
+    var picking by remember { mutableStateOf<String?>(null) }
+    val app = com.nazmiefearmutcu.flowmap.mobile.data.AppGraph.settings
+    val redUp by app.redUp.collectAsState()
     FmSheet(onDismiss, tr("Chart settings", "Grafik ayarları")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(tr("Colours", "Renkler"))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Rising", "Yükseliş"), Fm.up, { picking = "up" })
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Falling", "Düşüş"), Fm.down, { picking = "down" })
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Background", "Arka plan"), ChartTone.bg, { picking = "bg" })
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Grid", "Izgara"), ChartTone.grid.copy(alpha = 1f), { picking = "grid" })
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Line", "Çizgi"), ChartTone.line, { picking = "line" })
+                com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Crosshair", "İmleç"), ChartTone.cross.copy(alpha = 1f), { picking = "cross" })
+            }
             Label(tr("Price scale", "Fiyat ölçeği"))
             PriceScale.entries.forEach { sc ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onChange { it.copy(scale = sc) } }.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -358,7 +371,11 @@ fun ChartSettingsSheet(
                 }
             }
             SettingToggle(tr("Invert scale", "Ölçeği ters çevir"), tr("Higher prices lower on screen", "Yüksek fiyatlar ekranda aşağıda"), s.invert) { v -> onChange { it.copy(invert = v) } }
-            if (stock) SettingToggle(tr("Extended hours", "Uzatılmış saatler"), tr("Pre-market 04:00–09:30 and after hours 16:00–19:00, New York time", "Seans öncesi 04:00–09:30 ve seans sonrası 16:00–19:00, New York saati"), s.extendedHours) { v -> onChange { it.copy(extendedHours = v) } }
+            if (stock) {
+                Label(tr("Trading session", "İşlem seansı"))
+                SettingToggle(tr("Show extended hours", "Seans dışını göster"), tr("Pre-market 04:00–09:30 and after hours 16:00–19:00, New York time", "Seans öncesi 04:00–09:30 ve seans sonrası 16:00–19:00, New York saati"), s.extendedHours) { v -> onChange { it.copy(extendedHours = v) } }
+                if (s.extendedHours) SettingToggle(tr("Session bands", "Seans bantları"), tr("Shade pre-market and after hours and mark where the regular session starts and ends", "Seans öncesi ve sonrasını gölgeler, normal seansın başlangıcını ve bitişini işaretler"), s.sessionBands) { v -> onChange { it.copy(sessionBands = v) } }
+            }
             Label(tr("Grid lines", "Izgara çizgileri"))
             Segmented(GridMode.entries.map { it.label }, s.grid.ordinal, { i -> onChange { it.copy(grid = GridMode.entries[i]) } })
             Label(tr("On the chart", "Grafikte"))
@@ -388,6 +405,14 @@ fun ChartSettingsSheet(
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = { onReset(); onDismiss() }) { Text(tr("Reset chart to defaults", "Grafiği varsayılana döndür"), color = Fm.red) }
         }
+    }
+    when (picking) {
+        "up" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Rising colour", "Yükseliş rengi"), Fm.up, { c -> if (redUp) app.setCustomDown(c.toArgb()) else app.setCustomUp(c.toArgb()) }, { picking = null }, onReset = { app.setCustomUp(0); app.setCustomDown(0) })
+        "down" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Falling colour", "Düşüş rengi"), Fm.down, { c -> if (redUp) app.setCustomUp(c.toArgb()) else app.setCustomDown(c.toArgb()) }, { picking = null }, onReset = { app.setCustomUp(0); app.setCustomDown(0) })
+        "bg" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Chart background", "Grafik arka planı"), ChartTone.bg, { c -> onChange { it.copy(bgColor = c.toArgb()) } }, { picking = null }, onReset = { onChange { it.copy(bgColor = 0) } })
+        "grid" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Grid lines", "Izgara çizgileri"), ChartTone.grid, { c -> onChange { it.copy(gridColor = c.toArgb()) } }, { picking = null }, onReset = { onChange { it.copy(gridColor = 0) } }, withAlpha = true)
+        "line" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Line and area colour", "Çizgi ve alan rengi"), ChartTone.line, { c -> onChange { it.copy(lineColor = c.toArgb()) } }, { picking = null }, onReset = { onChange { it.copy(lineColor = 0) } })
+        "cross" -> com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet(tr("Crosshair", "İmleç"), ChartTone.cross, { c -> onChange { it.copy(crossColor = c.toArgb()) } }, { picking = null }, onReset = { onChange { it.copy(crossColor = 0) } }, withAlpha = true)
     }
 }
 

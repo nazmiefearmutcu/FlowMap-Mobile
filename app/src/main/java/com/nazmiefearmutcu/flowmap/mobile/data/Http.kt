@@ -8,6 +8,8 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -29,13 +31,32 @@ object Http {
             .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
-                chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+                val req = chain.request()
+                chain.proceed(if (req.header("User-Agent") != null) req else req.newBuilder().header("User-Agent", USER_AGENT).build())
             }
             .build()
     }
 
-    suspend fun get(url: String): String = withContext(Dispatchers.IO) {
-        val call = client.newCall(Request.Builder().url(url).get().build())
+    /** Headers some public endpoints expect from a browser (Nasdaq, CNN); never anything personal. */
+    val BROWSER_HEADERS = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
+        "Accept" to "application/json, text/plain, */*",
+    )
+
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String =
+        call(Request.Builder().url(url).get().apply { headers.forEach { (k, v) -> header(k, v) } }.build())
+
+    /** POST with a JSON body (Hyperliquid's info API). */
+    suspend fun postJson(url: String, json: String): String =
+        call(Request.Builder().url(url).post(json.toRequestBody("application/json".toMediaType())).build())
+
+    /** First [bytes] of a response (an HTTP range request), for very large public files. */
+    suspend fun getRange(url: String, bytes: Int): String =
+        call(Request.Builder().url(url).header("Range", "bytes=0-${bytes - 1}").get().build())
+
+    private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
+        val url = request.url.toString()
+        val call = client.newCall(request)
         suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

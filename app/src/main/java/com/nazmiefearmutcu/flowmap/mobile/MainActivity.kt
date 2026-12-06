@@ -89,9 +89,19 @@ class MainActivity : ComponentActivity() {
             val accent by s.accent.collectAsState()
             val style by s.colorStyle.collectAsState()
             val redUp by s.redUp.collectAsState()
+            val customAccent by s.customAccent.collectAsState()
+            val customUp by s.customUp.collectAsState()
+            val customDown by s.customDown.collectAsState()
             val systemDark = isSystemInDarkTheme()
-            val palette = remember(mode, accent, systemDark) { Palettes.build(mode, accent, systemDark) }
-            Fm.apply(palette, style, redUp)
+            val palette = remember(mode, accent, systemDark, customAccent) {
+                Palettes.build(mode, accent, systemDark, if (customAccent != 0) androidx.compose.ui.graphics.Color(customAccent) else null)
+            }
+            val up = if (customUp != 0) androidx.compose.ui.graphics.Color(customUp) else androidx.compose.ui.graphics.Color.Unspecified
+            val down = if (customDown != 0) androidx.compose.ui.graphics.Color(customDown) else androidx.compose.ui.graphics.Color.Unspecified
+            // Applied during composition so this frame already draws with it, and again as a side
+            // effect so screens composed earlier are invalidated through a normal snapshot write.
+            Fm.apply(palette, style, redUp, up, down)
+            androidx.compose.runtime.SideEffect { Fm.apply(palette, style, redUp, up, down) }
             LaunchedEffect(palette) { applyBars(palette) }
             FlowMapTheme(palette) { FlowMapRoot(openSymbol) }
         }
@@ -129,15 +139,17 @@ private enum class Dest(private val labelEn: String, val icon: ImageVector) {
 
 @Composable
 private fun FlowMapRoot(openSymbol: MutableState<String?>) {
-    var dest by rememberSaveable { mutableStateOf(Dest.HOME) }
-    var homeTab by rememberSaveable { mutableIntStateOf(1) }
+    // The open tab and Home sub-tab are kept across launches.
+    var destIndex by com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPrefInt("dest", 0)
+    val dest = Dest.entries.getOrElse(destIndex) { Dest.HOME }
+    var homeTab by com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPrefInt("home_tab", 0)
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val accepted by AppGraph.settings.disclaimerAccepted.collectAsState()
     // Turning the phone sideways on the Chart tab shows the chart alone, as on exchange apps.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hideChrome = fullscreen || (landscape && dest == Dest.CHART)
     LaunchedEffect(openSymbol.value) {
-        openSymbol.value?.let { AppGraph.settings.setSymbol(it); dest = Dest.CHART; openSymbol.value = null }
+        openSymbol.value?.let { AppGraph.settings.setSymbol(it); destIndex = Dest.CHART.ordinal; openSymbol.value = null }
     }
     val alertBanner = remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -149,10 +161,10 @@ private fun FlowMapRoot(openSymbol: MutableState<String?>) {
     }
 
     BackHandler(enabled = fullscreen || dest != Dest.HOME) {
-        if (fullscreen) fullscreen = false else dest = Dest.HOME
+        if (fullscreen) fullscreen = false else destIndex = Dest.HOME.ordinal
     }
-    val openChart: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); dest = Dest.CHART }
-    val openLiqMap: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); homeTab = 1; dest = Dest.HOME }
+    val openChart: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); destIndex = Dest.CHART.ordinal }
+    val openLiqMap: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); homeTab = 1; destIndex = Dest.HOME.ordinal }
 
     Column(Modifier.fillMaxSize().background(Fm.bg)) {
         Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)) {
@@ -164,7 +176,7 @@ private fun FlowMapRoot(openSymbol: MutableState<String?>) {
                 Dest.ME -> MeScreen()
             }
         }
-        if (!hideChrome) BottomBar(dest) { dest = it; fullscreen = false }
+        if (!hideChrome) BottomBar(dest) { destIndex = it.ordinal; fullscreen = false }
         else Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
     }
     alertBanner.value?.let { msg ->
@@ -192,8 +204,8 @@ private fun BottomBar(current: Dest, onSelect: (Dest) -> Unit) {
                     .clickable { onSelect(d) }.padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(d.icon, d.label, tint = if (sel) Fm.text else Fm.textDim, modifier = Modifier.size(26.dp))
-                Text(d.label, color = if (sel) Fm.text else Fm.textDim, fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                Icon(d.icon, d.label, tint = if (sel) Fm.cyan else Fm.textDim, modifier = Modifier.size(26.dp))
+                Text(d.label, color = if (sel) Fm.cyan else Fm.textDim, fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
@@ -209,7 +221,7 @@ private fun DisclaimerDialog(onAccept: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("Welcome to FlowMap Mobile.", "FlowMap Mobile'a hoş geldin."), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Text(tr("FlowMap shows public market data from Binance and Bybit. Liquidation heatmaps are model estimates, not observed orders.", "FlowMap, Binance ve Bybit'in herkese açık piyasa verilerini gösterir. Likidasyon ısı haritaları model tahminidir, gözlenmiş emirler değildir."), color = Fm.textDim)
+                Text(tr("FlowMap shows public market data from Binance, Bybit, OKX, Hyperliquid and Nasdaq. Every chart shows recorded data: nothing is modelled or estimated.", "FlowMap, Binance, Bybit, OKX, Hyperliquid ve Nasdaq'ın herkese açık piyasa verilerini gösterir. Her grafik kayıtlı veriyi gösterir: hiçbir şey modellenmez ya da tahmin edilmez."), color = Fm.textDim)
                 Text(tr("It is not investment advice, is not a broker and cannot place trades. Data can be delayed or incomplete.", "Yatırım tavsiyesi değildir; FlowMap aracı kurum değildir ve işlem yapamaz. Veriler gecikmeli ya da eksik olabilir."), color = Fm.yellow)
                 Spacer(Modifier.height(2.dp))
             }

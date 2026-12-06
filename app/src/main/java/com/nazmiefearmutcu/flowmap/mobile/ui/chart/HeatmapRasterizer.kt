@@ -74,6 +74,8 @@ class HeatmapRasterizer {
         smooth: Boolean,
         dataKey: Any,
         gamma: Double = 0.8,
+        /** Lowest colour position of a non-empty cell, so sparse events (liquidations) stay visible. */
+        floor: Double = 0.0,
     ) {
         val cols = field.cols
         if (cols == 0 || size.width <= 0f || size.height <= 0f) return
@@ -83,9 +85,9 @@ class HeatmapRasterizer {
         // Pure function of the zoom level: the same view always shows the same blocks.
         val cg = pow2AtLeast(visibleCols / (size.width / 2.0))
         val rg = pow2AtLeast(visibleRows / (size.height / 2.0))
-        val key = listOf(field, dataKey, cols, field.priceMin, field.scaleMax, cg, rg, palette, threshold, gamma)
+        val key = listOf(field, dataKey, cols, field.priceMin, field.scaleMax, cg, rg, palette, threshold, gamma, floor)
         if (key != cacheKey) {
-            rebuild(field, cols, cg, rg, palette, threshold, gamma)
+            rebuild(field, cols, cg, rg, palette, threshold, gamma, floor)
             cacheKey = key
         }
         val img = image ?: return
@@ -140,7 +142,7 @@ class HeatmapRasterizer {
         drawImage(img, IntOffset(srcX, srcY), IntSize(srcW, srcH), IntOffset(l, t), IntSize(w, h), filterQuality = q)
     }
 
-    private fun rebuild(field: HeatField, cols: Int, cg: Int, rg: Int, palette: HeatPalette, threshold: Float, gamma: Double) {
+    private fun rebuild(field: HeatField, cols: Int, cg: Int, rg: Int, palette: HeatPalette, threshold: Float, gamma: Double, floor: Double = 0.0) {
         colGroup = cg
         rowGroup = rg
         segments = segmentsOf(field, cols)
@@ -173,7 +175,7 @@ class HeatmapRasterizer {
                         if (cv > v) v = cv
                     }
                     pixels[(blockRows - 1 - k) * stride + x] = if (v <= 0f) bg else {
-                        val t = (v / scale).coerceAtMost(1f).toDouble().pow(gamma)
+                        val t = floor + (1 - floor) * (v / scale).coerceAtMost(1f).toDouble().pow(gamma)
                         lut[(t * 255).toInt().coerceIn(1, 255)]
                     }
                 }

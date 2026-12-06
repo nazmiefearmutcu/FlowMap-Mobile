@@ -45,7 +45,7 @@ private val homeTabs get() = listOf(tr("Overview", "Genel bakış"), tr("Liq Map
 @Composable
 fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
     var picker by rememberSaveable { mutableStateOf(false) }
-    val venue by AppGraph.settings.venue.collectAsState()
+    val market by AppGraph.settings.market.collectAsState()
     val blocked by AppGraph.blocked.collectAsState()
 
     Column(Modifier.fillMaxSize()) {
@@ -62,7 +62,9 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
                     Text(tr("Search Assets", "Varlık ara"), color = Fm.textDim, fontSize = 16.sp, textDecoration = TextDecoration.Underline)
                 }
                 Spacer(Modifier.width(8.dp))
-                DropdownChip(venue.short, Venue.entries, { it.label }, AppGraph.settings::setVenue)
+                // The market Home is about; the crypto venue is chosen in Profile.
+                DropdownChip(market.label, com.nazmiefearmutcu.flowmap.mobile.data.Market.entries, { it.label }, AppGraph.settings::setMarket,
+                    optionDetail = { if (it.isStock) tr("US stocks · Nasdaq.com", "ABD hisseleri · Nasdaq.com") else tr("Perpetual futures · Binance / Bybit", "Vadeli işlemler · Binance / Bybit") })
             }
             TopTabs(homeTabs, tab, onTab, Modifier.padding(top = 4.dp, bottom = 6.dp))
             if (blocked.isNotEmpty()) {

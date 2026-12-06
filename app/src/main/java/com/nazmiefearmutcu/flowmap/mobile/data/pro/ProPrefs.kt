@@ -68,6 +68,13 @@ data class ProSettings(
     val compare: List<String> = emptyList(),
     /** Stocks: show pre-market and after-hours bars. */
     val extendedHours: Boolean = true,
+    /** Stocks: shade extended hours and draw a line where each session starts and ends. */
+    val sessionBands: Boolean = true,
+    /** Chart colours (ARGB); 0 follows the theme. */
+    val bgColor: Int = 0,
+    val gridColor: Int = 0,
+    val crossColor: Int = 0,
+    val lineColor: Int = 0,
 ) {
     fun toJson(): String = JSONObject().apply {
         put("type", chartType.name); put("iv", interval.name)
@@ -76,6 +83,7 @@ data class ProSettings(
         put("scale", scale.name); put("inv", invert); put("lpl", lastPriceLine); put("cd", countdown); put("hl", highLow)
         put("ba", bidAsk); put("mk", markLine); put("grid", grid.name); put("wm", watermark); put("lg", legend); put("mag", magnet)
         put("db", dataBar); put("al", alertLines); put("cmp", JSONArray(compare)); put("ext", extendedHours)
+        put("sb", sessionBands); put("bgc", bgColor); put("grc", gridColor); put("chc", crossColor); put("lnc", lineColor)
     }.toString()
 
     companion object {
@@ -116,6 +124,8 @@ data class ProSettings(
                     alertLines = o.optBoolean("al", d.alertLines),
                     compare = o.optJSONArray("cmp")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
                     extendedHours = o.optBoolean("ext", d.extendedHours),
+                    sessionBands = o.optBoolean("sb", d.sessionBands),
+                    bgColor = o.optInt("bgc", 0), gridColor = o.optInt("grc", 0), crossColor = o.optInt("chc", 0), lineColor = o.optInt("lnc", 0),
                 )
             } catch (_: Exception) {
                 d

@@ -41,6 +41,8 @@ sealed interface StreamEvent {
     data class Kline(val candle: Candle, val closed: Boolean) : StreamEvent
     /** Connection change. [aux] marks a secondary socket (Binance trades/klines) that does not carry the book. */
     data class Status(val connected: Boolean, val message: String? = null, val aux: Boolean = false) : StreamEvent
+    /** Anything a caller's own parser produces (all-market tickers, OKX or Hyperliquid messages). */
+    data class Raw(val payload: Any) : StreamEvent
 }
 
 /**
@@ -156,6 +158,10 @@ object BinanceStreams {
     fun klines(symbol: String, code: String): Flow<StreamEvent> =
         webSocketFlow("$BASE/market/stream?streams=${symbol.lowercase()}@kline_$code", silenceMs = 10 * 60_000L, parse = ::parseCombined)
 
+    /** Aggregated trades only (for one-second candles). */
+    fun aggTrades(symbol: String): Flow<StreamEvent> =
+        webSocketFlow("$BASE/market/stream?streams=${symbol.lowercase()}@aggTrade", silenceMs = 5 * 60_000L, parse = ::parseCombined)
+
     /** Liquidations can pause for minutes in a calm market, so the silence limit is generous. */
     fun allLiquidations(): Flow<StreamEvent> = webSocketFlow("$BASE/market/ws/!forceOrder@arr", silenceMs = 15 * 60_000L, parse = ::parseCombined)
 
@@ -218,6 +224,10 @@ object BybitStreams {
     /** Live candles of one interval (Bybit interval code, e.g. "120"). */
     fun klines(symbol: String, code: String): Flow<StreamEvent> =
         webSocketFlow(URL, listOf(sub(listOf("kline.$code.$symbol"))), PING, 90_000L, ::parse)
+
+    /** Public trades only (for one-second candles). */
+    fun trades(symbol: String): Flow<StreamEvent> =
+        webSocketFlow(URL, listOf(sub(listOf("publicTrade.$symbol"))), PING, 90_000L, ::parse)
 
     fun liquidations(symbols: List<String>): Flow<StreamEvent> =
         // One topic per request: a single unknown symbol would make Bybit reject a whole batch.

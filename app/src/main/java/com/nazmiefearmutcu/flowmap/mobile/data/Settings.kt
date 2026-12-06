@@ -62,7 +62,8 @@ class Settings(context: Context) {
     private val _threshold = state(prefs.getFloat("threshold", 0.40f))
     val threshold: StateFlow<Float> = _threshold.asStateFlow()
 
-    private val _style = state(ChartStyle.entries.getOrElse(prefs.getInt("style", 0)) { ChartStyle.PIXEL })
+    // Heatmaps are always drawn smooth (the pixel style was removed in 1.2).
+    private val _style = state(ChartStyle.SMOOTH)
     val style: StateFlow<ChartStyle> = _style.asStateFlow()
 
     private val _symbol = state(prefs.getString("symbol", "BTCUSDT") ?: "BTCUSDT")
@@ -116,6 +117,24 @@ class Settings(context: Context) {
     private val _zone = state(enumPref("zone", ChartZone.LOCAL))
     val zone: StateFlow<ChartZone> = _zone.asStateFlow()
 
+    private val _customAccent = state(prefs.getInt("accent_custom", 0))
+    /** A user-picked accent (ARGB); 0 follows [accent]. */
+    val customAccent: StateFlow<Int> = _customAccent.asStateFlow()
+
+    private val _customUp = state(prefs.getInt("up_custom", 0))
+    /** User-picked rising/falling colours (ARGB); 0 follows [colorStyle]. */
+    val customUp: StateFlow<Int> = _customUp.asStateFlow()
+    private val _customDown = state(prefs.getInt("down_custom", 0))
+    val customDown: StateFlow<Int> = _customDown.asStateFlow()
+
+    private val _market = state(enumPref("market", Market.CRYPTO))
+    /** The market Home and Markets are about. */
+    val market: StateFlow<Market> = _market.asStateFlow()
+
+    private val _overview = state(OverviewLayout.decode(prefs.getString("overview_v1", null)))
+    /** Order and visibility of the Home overview sections. */
+    val overview: StateFlow<List<OverviewItem>> = _overview.asStateFlow()
+
     private val _lang = state(enumPref("lang", com.nazmiefearmutcu.flowmap.mobile.core.Lang.SYSTEM))
     /** Interface language. */
     val lang: StateFlow<com.nazmiefearmutcu.flowmap.mobile.core.Lang> = _lang.asStateFlow()
@@ -130,6 +149,18 @@ class Settings(context: Context) {
         _lang.value = l
         prefs.edit().putInt("lang", l.ordinal).apply()
     }
+
+    fun setCustomAccent(argb: Int) { _customAccent.value = argb; prefs.edit().putInt("accent_custom", argb).apply() }
+    fun setCustomUp(argb: Int) { _customUp.value = argb; prefs.edit().putInt("up_custom", argb).apply() }
+    fun setCustomDown(argb: Int) { _customDown.value = argb; prefs.edit().putInt("down_custom", argb).apply() }
+    fun setMarket(m: Market) { _market.value = m; prefs.edit().putInt("market", m.ordinal).apply() }
+    fun setOverview(l: List<OverviewItem>) { _overview.value = l; prefs.edit().putString("overview_v1", OverviewLayout.encode(l)).apply() }
+
+    /** Small UI choices (open tab, sort, filter) that are kept across navigation and launches. */
+    fun uiInt(key: String, default: Int): Int = prefs.getInt("ui.$key", default)
+    fun setUiInt(key: String, v: Int) { prefs.edit().putInt("ui.$key", v).apply() }
+    fun uiString(key: String, default: String): String = prefs.getString("ui.$key", default) ?: default
+    fun setUiString(key: String, v: String) { prefs.edit().putString("ui.$key", v).apply() }
 
     fun setVenue(v: Venue) { _venue.value = v; prefs.edit().putInt("venue", v.ordinal).apply() }
     fun setPalette(p: HeatPalette) { _palette.value = p; prefs.edit().putInt("palette", p.ordinal).apply() }

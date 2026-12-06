@@ -104,7 +104,7 @@ object Fmt {
 
     /** Axis label for a time tick; detail depends on the visible span. */
     fun axisTime(ms: Long, spanMs: Long): String = when {
-        spanMs <= 2 * 60_000L -> fmt("HH:mm:ss").format(Date(ms))
+        spanMs <= 15 * 60_000L -> fmt("HH:mm:ss").format(Date(ms))
         spanMs <= 36 * 3_600_000L -> fmt("HH:mm").format(Date(ms))
         spanMs <= 120 * 86_400_000L -> fmt("MMM d").format(Date(ms))
         else -> fmt("MMM yy").format(Date(ms))

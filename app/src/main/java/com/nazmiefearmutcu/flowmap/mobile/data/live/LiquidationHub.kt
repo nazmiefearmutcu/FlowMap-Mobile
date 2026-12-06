@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -56,6 +57,13 @@ class LiquidationHub {
     private val _state = MutableStateFlow(LiqFeedState(since = since))
     val state: StateFlow<LiqFeedState> = _state.asStateFlow()
 
+    /** Where every event is recorded; set once the app context exists. */
+    @Volatile var archive: LiquidationArchive? = null
+    private val extraBybit = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Also records Bybit liquidations of [symbol] while a chart of it is open. */
+    fun watchBybit(symbol: String) { if (symbol !in bybitSymbols) extraBybit.value = setOf(symbol) }
+
     private val bybitSymbols = listOf("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT", "BNBUSDT", "ADAUSDT", "SUIUSDT", "LINKUSDT", "AVAXUSDT", "LTCUSDT", "1000PEPEUSDT")
 
     fun start() {
@@ -63,6 +71,21 @@ class LiquidationHub {
         job = scope.launch {
             launch { BinanceStreams.allLiquidations().collect { onEvent(Venue.BINANCE, it) } }
             launch { BybitStreams.liquidations(bybitSymbols).collect { onEvent(Venue.BYBIT, it) } }
+            // OKX: every swap liquidation, archived (OKX is a liquidation source, not a chart venue).
+            launch {
+                com.nazmiefearmutcu.flowmap.mobile.data.exchange.Okx.liveLiquidations().collect { ev ->
+                    val x = (ev as? StreamEvent.Raw)?.payload as? com.nazmiefearmutcu.flowmap.mobile.data.exchange.Okx.OkxLive ?: return@collect
+                    val cv = com.nazmiefearmutcu.flowmap.mobile.data.exchange.Okx.contractValue(x.family)
+                    if (!cv.isNaN()) archive?.add(LiqEvent(x.t, LiqSource.OKX, liqBase(x.family), x.price, x.price * x.contracts * cv, x.long))
+                }
+            }
+            // Extra Bybit symbols a screen asked for (the chart's own symbol).
+            launch {
+                extraBybit.collectLatest { syms -> if (syms.isNotEmpty()) BybitStreams.liquidations(syms.toList()).collect { onEvent(Venue.BYBIT, it) } }
+            }
+            launch {
+                while (isActive) { delay(5_000); runCatching { archive?.flush() } }
+            }
             while (isActive) {
                 delay(500)
                 // Also republish when the minute rolls over so the 60-minute chart keeps moving.
@@ -84,6 +107,7 @@ class LiquidationHub {
             is StreamEvent.Status -> synchronized(lock) { connected[v] = ev.connected; dirty = true }
             is StreamEvent.Liq -> synchronized(lock) {
                 val l = ev.liq
+                archive?.add(l.toEvent())
                 recent.addFirst(l)
                 while (recent.size > 1500) recent.removeLast()
                 all = all.add(l)

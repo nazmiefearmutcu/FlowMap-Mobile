@@ -4,7 +4,7 @@
 
 # FlowMap Mobile
 
-FlowMap Mobile brings the FlowMap liquidity heatmap to Android. It shows where resting orders and estimated liquidation clusters sit, how price moves through them, and what the market is saying about it, all on a phone. The order book, trades and liquidations stream directly from Binance and Bybit. There is no account and no FlowMap server, and the app never places orders.
+FlowMap Mobile brings the FlowMap liquidity heatmap to Android. It shows where resting orders sit, where positions were and would be liquidated, how price moves through them, and what the market is saying about it, all on a phone. The order book, trades and liquidations stream directly from Binance and Bybit. There is no account and no FlowMap server, and the app never places orders.
 
 It is the mobile companion of the [FlowMap Trade Terminal](https://github.com/nazmiefearmutcu/FlowMap-Trade-Terminal) desktop app. It brings together, in one app, parts that were separate desktop projects:
 
@@ -15,7 +15,7 @@ It is the mobile companion of the [FlowMap Trade Terminal](https://github.com/na
 | **Awareness** | Curated tier 1–3 publisher feeds, a quality gate against promotional headlines, story clustering and headline tone |
 | **showMe** | Market monitor: heat tiles, sortable perpetuals table, watchlist, funding and open interest |
 
-> **Status:** 1.1.0, Android only, in English and Turkish (*Me › Language*). See the [changelog](CHANGELOG.md).
+> **Status:** 1.2.0, Android only, in English and Turkish (*Me › Language*). Every chart shows recorded data; nothing is modelled or estimated. See the [changelog](CHANGELOG.md).
 >
 > **[Download the APK](https://github.com/nazmiefearmutcu/FlowMap-Mobile/releases/latest)**: a development-signed test build for Android 8.0 or later. Check it against `SHA256SUMS.txt`.
 
@@ -36,12 +36,12 @@ It is the mobile companion of the [FlowMap Trade Terminal](https://github.com/na
 | Tab | What it shows |
 |---|---|
 | **Home › Overview** | Fear & Greed, market breadth, BTC/ETH/SOL with 48 h sparklines, the live liquidation tally, top gainers and losers |
-| **Home › Liq Map** | *Liq Heatmap*: estimated liquidation levels over time with candles (12 h to 1 y, three leverage models, four colour ramps, liquidity threshold). *Liq Map*: current liquidation notional by price and leverage tier, with cumulative long and short curves. *Pair* uses one venue's open interest; *Symbol* adds up both venues. |
+| **Home › Liq Map** | *Liq Heatmap*: recorded liquidations over time with candles (6 h to 1 month, Binance, Bybit and OKX, four colour ramps, minimum-size slider). *Liq Map*: real Hyperliquid positions by liquidation price and leverage, with cumulative long and short curves. *Pair* shows one venue's liquidations; *Symbol* adds up every venue. The chart is resized with the grip above it. |
 | **Home › Liq Data** | Forced liquidations from Binance (all markets) and Bybit (most active symbols): totals, a per-minute chart, a by-symbol breakdown and a filterable live feed |
 | **Home › Longs/Shorts** | Global account, top-trader account, top-trader position and taker buy/sell ratios, from 5 m to 1 d |
 | **Home › Funding** | Funding rates of every perpetual on both venues side by side, plus funding history and 14-day open interest for the selected symbol |
 | **Search** | One search on Home and on the Chart tab finds Binance/Bybit perpetuals and US-listed stocks and ETFs by ticker or company name. A company ticker (SNDK) lists the stock first and its stock-tracking perpetual after it; a coin ticker (SOL, BTC) lists the perpetual first. Stock charts include pre-market and after hours (shaded), switchable in Chart settings. |
-| **Markets** | Heat tiles of the most traded contracts, then search, sort (volume, gainers, losers, funding, price) and your own watchlists: *Favourites* plus as many named lists as you like, each with its own order, which can be renamed, reordered and deleted. US stocks can be added to them too. Tap a row to open the live chart; long-press it to open its Liq Map. |
+| **Markets** | Heat tiles of the most traded contracts or stocks, then search, a *Filter* button (crypto perpetuals with live tickers, or every stock listed on Nasdaq, NYSE or NYSE American, by sector), a *Sort* button and *Customize*, and your own watchlists: *Favourites* plus as many named lists as you like, each with its own order, which can be renamed, reordered and deleted. US stocks can be added to them too. Tap a row to open the live chart; long-press it to open its Liq Map. |
 | **Chart** | Four views over a resizable panel with the order book (grouping, bids/asks view, coin or USDT amounts, cumulative depth, buy/sell ratio), trades and contract details (mark and index price, basis, funding countdown, open interest). *Simple*: one calm line for 1D–All with the period's change and finger scrubbing. *Pro*: candles in 11 styles, 15 intervals with unlimited scroll-back, 11 overlay and 16 pane indicators, 13 drawing tools, crosshair with an OHLC data bar, countdown to candle close, log/percent/indexed/inverted scales, compare symbols, price-alert lines and chart sharing. *Heatmap*: FlowMap's liquidity heatmap with a 1m to 1d candle timeframe; 12 hours of history are reconstructed from 1-minute candles (marked `ESTIMATE`) and the live order book, recorded once per second, continues at the right edge, with price line, BBO, trade bubbles, VWAP and a resizable CVD pane. *Depth*: cumulative bids and asks within ±0.25 % to ±10 % of the mid price. Turn the phone sideways for a full-screen chart. |
 | **News** | Stories from the Fed, ECB, BoE, BoJ, SEC, Bloomberg, WSJ, FT, CNBC, MarketWatch, The Economist, CoinDesk, Cointelegraph, Decrypt and The Block, grouped by event, with each publisher's tier |
 | **Me** | Venue; theme (dark, light, OLED black, system), accent colour, green-up or red-up and colour-blind-safe candle colours; the Chart tab's opening view, time zone, price alerts and chart window sizes; heatmap style, colour ramp, haptics and keep-screen-on; the gesture guide; data sources and the disclaimer |
@@ -66,37 +66,38 @@ Every chart uses one multi-touch engine. Any part of the chart can be reached wi
 
 ## How the numbers are made
 
-FlowMap never presents an estimate as an observation. Every chart carries a badge saying where its data came from.
+FlowMap shows recorded data only: nothing is modelled or estimated. Every chart carries a badge saying where its data came from.
 
 | Badge | Meaning |
 |---|---|
 | `L2 LIVE` | Incremental order book from the venue. Binance books are rebuilt from a REST snapshot plus `depthUpdate` events, following Binance's U/u/pu sequencing; a gap triggers a resync. Bybit sends its own snapshot and deltas. |
-| `LIVE` | Streamed directly (trades, liquidations) |
-| `REST` | Polled from the venue's public API (tickers, ratios, funding, candles) |
-| `ESTIMATE` | Computed on the phone. No venue publishes where positions would be liquidated. |
+| `LIVE` | Streamed or recorded from the venue (trades, liquidations) |
+| `REST` | Polled from the venue's public API (tickers, ratios, funding, candles, trades) |
 
-**Liquidation heatmap model.** For each candle, the app estimates newly opened positions from the rise in open interest, plus a small share of turnover. Where Binance publishes taker-buy volume, that splits the positions into longs and shorts; otherwise the split is even. The positions are spread over the candle's price range and placed at each leverage tier's liquidation price (entry × (1 ∓ 1/leverage ± 0.4 % maintenance)). A level disappears once price trades through it, including within the candle that opened it. Every level also fades with the model's half-life as positions are closed voluntarily. The three models differ in leverage mix and half-life:
+**Liquidation heatmap.** Each cell is the dollar value of the liquidations a venue reported in that time column and price row, and each liquidation is also drawn as a bubble on the candles. The data comes from these places:
+- Gate.io's public liquidation history, about a year back, one hour per request; it is downloaded as you open longer windows and backfilled by the background job.
+- OKX's public liquidation history, which covers the last 24 hours.
+- Every liquidation the phone records live from Binance, Bybit and OKX while the app runs.
+- A background job that downloads OKX's history every 6 hours, so the record keeps growing with the app closed.
 
-| Model | Leverage tiers | Half-life |
-|---|---|---|
-| Model 1 (balanced) | 5x, 10x, 25x, 50x, 100x | 10 days |
-| Model 2 (high leverage) | 10x, 25x, 50x, 100x | 4 days |
-| Model 3 (conservative) | 3x, 5x, 10x, 20x, 25x | 20 days |
+Records are kept for 400 days in a local SQLite table. *Pair* shows one venue and *Symbol* adds up all four. The colour scale tops out at the 97th percentile of non-empty cells; the tooltip shows exact long and short values.
 
-Binance serves only 30 days of open-interest history. For older candles, the model calibrates a turnover share on the period where open interest exists. The badge says `volume only` when no open interest was available at all.
+**Liquidation map.** Hyperliquid is an on-chain exchange, so every account's open positions and the exact price at which the exchange would liquidate them are public. The app reads the most active accounts: the head of Hyperliquid's own leaderboard, fetched as a 1.5 MB range of the file. It then asks the exchange for each account's positions and sums the position value at each liquidation price, stacked by leverage band. The map covers the scanned accounts only, and the screen states their share of open interest. Coins not listed on Hyperliquid have no map.
 
-**Heatmap history.** No venue publishes past order books. So that the Chart opens on a full picture rather than a few seconds of recording, the app shows the last 12 hours as a traded-volume trail reconstructed from 1-minute candles, the same method as FlowMap desktop's backfill. Each minute's traded value is spread over that minute's high–low range, peaking at the close, with bids at or below the close and asks above. Nothing is carried from one minute to the next, so the estimate never looks like resting liquidity that was not observed. This part is labelled `ESTIMATE · history from 1-min candles`, and a cyan line marks where the real order-book recording starts.
+**Heatmap history.** No venue publishes past order books. Before the live recording starts, the order-book heatmap shows the value actually traded at each price per candle, from the venue's own trades (Binance: the latest 10 000 aggregated trades; Bybit: the latest 1 000). Seller-initiated trades form the bid side, buyer-initiated the ask side. A cyan line marks where the real order-book recording starts.
+
+**1-second candles** are built on the phone from the venue's trades, because no venue serves 1 s futures candles. A second without trades repeats the previous close with zero volume.
 
 **Navigation never changes a value.** Panning moves the picture and nothing else. Heatmap cells are combined into fixed blocks tied to the data, liquidation-map buckets are fixed groups of price rows, and every colour and bar scale is set from the data, not from what is on screen. Zooming switches between power-of-two block sizes. Price auto-fit never runs during a pan: it applies on first view, on double-tap, and to new live data at the live edge. A two-finger drag only pans until the fingers clearly spread or pinch. The inspection crosshair is pinned to a time and price, not a screen position, so its tooltip keeps reporting the same cell while you pan. The live heatmap learns its colour scale over its first minute and then holds it, so recorded history keeps its colours.
 
-**Live data limits.** Venues publish liquidations live only, so totals start when the app opens and exclude time spent in the background. Binance sends at most one liquidation per symbol per second. The order-book heatmap exists only for the time the app has been recording: about 50 minutes at one column per second, kept in memory and never written to disk. If Binance refuses your region (HTTP 451/403), the app switches to Bybit and says so.
+**Live data limits.** Binance and Bybit publish liquidations live only, so their record starts when the app first runs (Gate.io serves about a year and OKX 24 hours of history). Binance sends at most one liquidation per symbol per second. The order-book heatmap exists only for the time the app has been recording: about 50 minutes at one column per second, kept in memory and never written to disk. If Binance refuses your region (HTTP 451/403), the app switches to Bybit and says so.
 
 **Not investment advice.** FlowMap Mobile does not recommend any security, is not a broker and cannot place trades. Data can be delayed, incomplete or unavailable. Each provider's terms of use apply to the data you view.
 
 ## Privacy
 
 - No account, no analytics, no advertising identifiers, no crash reporting.
-- Network requests go only to `fapi.binance.com`, `fstream.binance.com`, `api.bybit.com`, `stream.bybit.com`, `api.alternative.me`, `www.nasdaqtrader.com` (US stock symbol directory), `query1.finance.yahoo.com` (US stock candles and quotes) and the RSS hosts listed in [`News.kt`](app/src/main/java/com/nazmiefearmutcu/flowmap/mobile/data/news/News.kt). Cleartext HTTP is disabled.
+- Network requests go only to `fapi.binance.com`, `fstream.binance.com`, `api.bybit.com`, `stream.bybit.com`, `api.alternative.me`, `www.nasdaqtrader.com` (US stock symbol directory), `query1.finance.yahoo.com` (US stock candles and quotes), `api.nasdaq.com` (every listed stock's quote), `production.dataviz.cnn.io` (stock-market Fear & Greed), `www.okx.com` and `ws.okx.com` (liquidations), `api.gateio.ws` (liquidation history), `api.hyperliquid.xyz` and `stats-data.hyperliquid.xyz` (on-chain positions), the RSS hosts listed in [`News.kt`](app/src/main/java/com/nazmiefearmutcu/flowmap/mobile/data/news/News.kt) and, for stories without a picture, the story's own page (its share image only). Cleartext HTTP is disabled.
 - Settings, watchlists, price alerts and drawings are stored in the app's private preferences. The US stock symbol directory is cached in the app's private files for 7 days.
 - Price alerts are checked on the phone from the venues' public tickers: every 10 s while the app is open and about every 15 minutes in the background.
 - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, and `POST_NOTIFICATIONS` (asked for when you create your first price alert).

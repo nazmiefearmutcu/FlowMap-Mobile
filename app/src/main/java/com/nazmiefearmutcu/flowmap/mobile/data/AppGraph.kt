@@ -30,6 +30,10 @@ object AppGraph {
     lateinit var app: Context
         private set
     val liquidations = LiquidationHub()
+    /** Every liquidation the phone has recorded or downloaded (real events only). */
+    val archive: com.nazmiefearmutcu.flowmap.mobile.data.live.LiquidationArchive by lazy { com.nazmiefearmutcu.flowmap.mobile.data.live.LiquidationArchive(app) }
+    /** Live 24 h tickers for Home and Markets. */
+    val tickerHub = com.nazmiefearmutcu.flowmap.mobile.data.live.TickerHub()
 
     /** Technical-chart preferences, drawings and price alerts. */
     val pro: ProPrefs by lazy { ProPrefs(settings.prefs) }
@@ -50,6 +54,7 @@ object AppGraph {
     fun init(context: Context) {
         if (!::app.isInitialized) app = context.applicationContext
         if (!::settings.isInitialized) settings = Settings(context.applicationContext)
+        if (liquidations.archive == null) liquidations.archive = archive
     }
 
     /** Checks price alerts every 10 s while the app is visible (a background job covers the rest). */

@@ -46,6 +46,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ChartInk
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -284,8 +286,9 @@ fun ProChart(
         return bars.c[i]
     }
 
-    val ink = Fm.ink
-    val bg = Fm.bg
+    ChartTone.update(settings)
+    val ink = ChartTone.ink
+    val bg = ChartTone.bg
     // Indicator panes take a share of the chart's height, so the price pane keeps at least 40 %
     // however small the window is made; each share is remembered.
     val fractions = paneOut.map { (cfg, _) -> rememberPaneFraction(cfg.id) }
@@ -483,21 +486,21 @@ private fun DataBar(b: Bars, i: Int) {
     val col = if (chg >= 0) Fm.up else Fm.down
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(Fmt.format("MM-dd HH:mm", b.real[i]), color = Fm.textDim, fontSize = 10.sp, style = Fm.num)
+        Text(Fmt.format(if (b.size > 1 && b.t[1] - b.t[0] < 60_000L) "MM-dd HH:mm:ss" else "MM-dd HH:mm", b.real[i]), color = ChartTone.textDim, fontSize = 10.sp, style = Fm.num)
         Kv("O", Fmt.price(b.o[i]), col)
         Kv("H", Fmt.price(b.h[i]), col)
         Kv("L", Fmt.price(b.l[i]), col)
         Kv("C", Fmt.price(b.c[i]), col)
         Kv("", Fmt.pct(pct), col)
-        Kv(tr("Amp", "Genlik"), Fmt.pct(amp, 2, false), Fm.textDim)
-        Kv("V", Fmt.compact(b.qv[i]), Fm.textDim)
+        Kv(tr("Amp", "Genlik"), Fmt.pct(amp, 2, false), ChartTone.textDim)
+        Kv("V", Fmt.compact(b.qv[i]), ChartTone.textDim)
     }
 }
 
 @Composable
 private fun Kv(k: String, v: String, c: Color) {
     Row {
-        if (k.isNotEmpty()) Text("$k ", color = Fm.textDim, fontSize = 10.sp, style = Fm.num)
+        if (k.isNotEmpty()) Text("$k ", color = ChartTone.textDim, fontSize = 10.sp, style = Fm.num)
         Text(v, color = c, fontSize = 10.sp, style = Fm.num)
     }
 }
@@ -506,7 +509,7 @@ private fun Kv(k: String, v: String, c: Color) {
 @Composable
 private fun Legend(out: IndicatorOutput, i: Int, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(out.title, color = Fm.textDim, fontSize = 10.sp, style = Fm.num)
+        Text(out.title, color = ChartTone.textDim, fontSize = 10.sp, style = Fm.num)
         out.plots.filter { it.inLegend }.forEach { p ->
             val k = i - p.shift
             val v = if (k in p.values.indices) p.values[k] else Double.NaN
@@ -545,16 +548,19 @@ private fun DrawScope.drawPricePane(
     session: Boolean,
     extendedAt: ((Long) -> Boolean)?,
 ) {
-    grid(vp, s.grid, priceTicks(vp, 6).map { vp.yToPx(it) }, Fm.grid, axisTicks(vp, bars, ms, session))
-    // Pre-market and after hours sit on a faint band, as on broker charts.
-    if (extendedAt != null && bars.size > 0) {
+    grid(vp, s.grid, priceTicks(vp, 6).map { vp.yToPx(it) }, ChartTone.grid, axisTicks(vp, bars, ms, session))
+    // Pre-market and after hours sit on a shaded band with a line at each session edge.
+    if (extendedAt != null && s.sessionBands && bars.size > 0) {
         val r = visibleRange(bars.t, vp, ms, 1)
-        val shade = Fm.textFaint.copy(alpha = if (Fm.dark) 0.10f else 0.08f)
+        val shade = ChartTone.ink.copy(alpha = if (ChartTone.bg.luminance() < 0.4f) 0.07f else 0.06f)
+        val edge = Fm.orange.copy(alpha = 0.55f)
         var start = -1
         fun band(from: Int, to: Int) {
             val x0 = vp.xToPx(bars.t[from].toDouble())
             val x1 = vp.xToPx((bars.t[to] + ms).toDouble())
             drawRect(shade, Offset(x0, 0f), Size(x1 - x0, size.height))
+            drawLine(edge, Offset(x0, 0f), Offset(x0, size.height), 1.5f, pathEffect = dashed)
+            drawLine(edge, Offset(x1, 0f), Offset(x1, size.height), 1.5f, pathEffect = dashed)
         }
         if (!r.isEmpty()) {
             for (i in r) {
@@ -580,7 +586,7 @@ private fun DrawScope.drawPricePane(
         drawIndicator(IndicatorOutput(cs.symbol, listOf(Plot(cs.symbol, vals, cs.color, width = 1.6f))), vp, ct, ms, { vp.yToPx(it) })
     }
     for ((_, out) in overlays) drawIndicator(out, vp, bars.t, ms, { vp.yToPx(it) })
-    drawSeries(s.chartType, vp, bars.t, series[0], series[1], series[2], series[3], ms, Fm.up, Fm.down, Fm.cyan)
+    drawSeries(s.chartType, vp, bars.t, series[0], series[1], series[2], series[3], ms, Fm.up, Fm.down, ChartTone.line)
 
     // Highest high and lowest low on screen.
     if (s.highLow) {
@@ -592,11 +598,11 @@ private fun DrawScope.drawPricePane(
             fun marker(i: Int, price: Double) {
                 val x = vp.xToPx(bars.t[i] + ms / 2.0)
                 val y = vp.yToPx(price)
-                val label = measurer.measure(Fmt.price(price), axisText.copy(color = Fm.textDim))
+                val label = measurer.measure(Fmt.price(price), axisText.copy(color = ChartTone.textDim))
                 val toLeft = x > size.width * 0.6f
                 val len = 14.dp.toPx()
                 val x2 = if (toLeft) x - len else x + len
-                drawLine(Fm.textDim, Offset(x, y), Offset(x2, y), 1f)
+                drawLine(ChartTone.textDim, Offset(x, y), Offset(x2, y), 1f)
                 val tx = if (toLeft) x2 - label.size.width - 2.dp.toPx() else x2 + 2.dp.toPx()
                 drawText(label, topLeft = Offset(tx, y - label.size.height / 2))
             }
@@ -627,11 +633,11 @@ private fun DrawScope.drawPricePane(
     // Crosshair
     if (cross.active) {
         val x = vp.xToPx(cross.barT + ms / 2.0)
-        drawLine(Fm.crosshair, Offset(x, 0f), Offset(x, size.height), 1f, pathEffect = dashed)
+        drawLine(ChartTone.cross, Offset(x, 0f), Offset(x, size.height), 1f, pathEffect = dashed)
         if (cross.pane == -1 && !cross.value.isNaN()) {
             val y = vp.yToPx(cross.value)
-            drawLine(Fm.crosshair, Offset(0f, y), Offset(size.width, y), 1f, pathEffect = dashed)
-            drawCircle(Fm.crosshair, 3.dp.toPx(), Offset(x, y))
+            drawLine(ChartTone.cross, Offset(0f, y), Offset(size.width, y), 1f, pathEffect = dashed)
+            drawCircle(ChartTone.cross, 3.dp.toPx(), Offset(x, y))
         }
     }
 }
@@ -666,7 +672,7 @@ private fun DrawScope.drawPriceAxis(
         PriceScale.INDEXED -> if (base.isNaN() || base == 0.0) Fmt.price(p) else String.format(java.util.Locale.US, "%.2f", p / base * 100)
         else -> Fmt.price(p)
     }
-    val style = axisText.copy(color = Fm.text)
+    val style = axisText.copy(color = ChartTone.text)
     for (p in priceTicks(vp, 6)) {
         val y = vp.yToPx(p)
         val l = measurer.measure(label(p), style)
@@ -692,7 +698,7 @@ private fun DrawScope.drawPane(out: IndicatorOutput, vp: ChartViewport, bars: Ba
     val r = visibleRange(bars.t, vp, ms, 0)
     val sc = paneScale(out, r, size.height) ?: return
     val ticks = listOf(sc.lo + (sc.hi - sc.lo) * 0.25, sc.lo + (sc.hi - sc.lo) * 0.75)
-    grid(vp, gridMode, ticks.map { sc.y(it) }, Fm.grid, axisTicks(vp, bars, ms, session))
+    grid(vp, gridMode, ticks.map { sc.y(it) }, ChartTone.grid, axisTicks(vp, bars, ms, session))
     for (lv in out.levels) {
         val y = sc.y(lv)
         if (y in 0f..size.height) drawLine(ink.copy(alpha = 0.25f), Offset(0f, y), Offset(size.width, y), 1f, pathEffect = dashed)
@@ -700,10 +706,10 @@ private fun DrawScope.drawPane(out: IndicatorOutput, vp: ChartViewport, bars: Ba
     drawIndicator(out, vp, bars.t, ms, { sc.y(it) }, zeroY = sc.y(0.0).coerceIn(0f, size.height))
     if (cross.active) {
         val x = vp.xToPx(cross.barT + ms / 2.0)
-        drawLine(Fm.crosshair, Offset(x, 0f), Offset(x, size.height), 1f, pathEffect = dashed)
+        drawLine(ChartTone.cross, Offset(x, 0f), Offset(x, size.height), 1f, pathEffect = dashed)
         if (cross.pane == k && !cross.value.isNaN()) {
             val y = sc.y(cross.value)
-            drawLine(Fm.crosshair, Offset(0f, y), Offset(size.width, y), 1f, pathEffect = dashed)
+            drawLine(ChartTone.cross, Offset(0f, y), Offset(size.width, y), 1f, pathEffect = dashed)
         }
     }
 }
@@ -711,7 +717,7 @@ private fun DrawScope.drawPane(out: IndicatorOutput, vp: ChartViewport, bars: Ba
 private fun DrawScope.drawPaneAxis(out: IndicatorOutput, vp: ChartViewport, bars: Bars, ms: Long, cross: ProCrosshair, k: Int, measurer: TextMeasurer) {
     val r = visibleRange(bars.t, vp, ms, 0)
     val sc = paneScale(out, r, size.height) ?: return
-    val style = axisText.copy(color = Fm.textDim)
+    val style = axisText.copy(color = ChartTone.textDim)
     for (v in listOf(sc.lo + (sc.hi - sc.lo) * 0.25, sc.lo + (sc.hi - sc.lo) * 0.75)) {
         val l = measurer.measure(out.format(v), style)
         val y = sc.y(v)
@@ -721,7 +727,7 @@ private fun DrawScope.drawPaneAxis(out: IndicatorOutput, vp: ChartViewport, bars
 }
 
 private fun DrawScope.drawTimeAxis(vp: ChartViewport, cross: ProCrosshair, ms: Long, measurer: TextMeasurer, bars: Bars, session: Boolean) {
-    val style = axisText.copy(color = Fm.textDim)
+    val style = axisText.copy(color = ChartTone.textDim)
     for (tick in axisTicks(vp, bars, ms, session)) {
         val x = vp.xToPx(tick.x.toDouble())
         val l = measurer.measure(tick.label, style)
@@ -732,11 +738,35 @@ private fun DrawScope.drawTimeAxis(vp: ChartViewport, cross: ProCrosshair, ms: L
     if (cross.active) {
         val x = vp.xToPx(cross.barT + ms / 2.0)
         val real = if (bars.size > 0) bars.real[bars.t.lowerBound(cross.barT).coerceIn(0, bars.size - 1)] else cross.barT
-        val text = if (ms >= 86_400_000L) Fmt.format("yyyy-MM-dd", real) else Fmt.format("MM-dd HH:mm", real)
+        val text = if (ms >= 86_400_000L) Fmt.format("yyyy-MM-dd", real) else if (ms < 60_000L) Fmt.format("HH:mm:ss", real) else Fmt.format("MM-dd HH:mm", real)
         val l = measurer.measure(text, axisText.copy(color = Color.White, fontWeight = FontWeight.Bold))
         val w = l.size.width + 8.dp.toPx()
         val left = (x - w / 2).clampTo(size.width - w)
         drawRect(Color(0xFF3A4566), Offset(left, 0f), Size(w, size.height))
         drawText(l, topLeft = Offset(left + 4.dp.toPx(), (size.height - l.size.height) / 2))
+    }
+}
+
+/** Colours of the technical chart: the theme's, or the user's own from Chart settings. */
+internal object ChartTone {
+    var bg = Color.Black; private set
+    var ink = Color.White; private set
+    var grid = Color.White; private set
+    var text = Color.White; private set
+    var textDim = Color.Gray; private set
+    var cross = Color.White; private set
+    var line = Color.Cyan; private set
+
+    fun update(s: ProSettings) {
+        val custom = s.bgColor != 0
+        bg = if (custom) Color(s.bgColor) else Fm.bg
+        val ci = ChartInk.forBackground(bg)
+        ink = if (custom) ci.line else Fm.ink
+        text = if (custom) ci.text else Fm.text
+        textDim = if (custom) ci.textDim else Fm.textDim
+        // Visible but quiet: about twice the old 7 % so lines read on phone screens.
+        grid = if (s.gridColor != 0) Color(s.gridColor) else ink.copy(alpha = if (bg.luminance() < 0.4f) 0.13f else 0.11f)
+        cross = if (s.crossColor != 0) Color(s.crossColor) else if (custom) ci.crosshair else Fm.crosshair
+        line = if (s.lineColor != 0) Color(s.lineColor) else Fm.cyan
     }
 }

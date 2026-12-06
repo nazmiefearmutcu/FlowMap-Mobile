@@ -243,7 +243,7 @@ internal fun LiveHeatmap(
             },
             overlay = {
                 Column(Modifier.align(Alignment.TopStart).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (history != null) ProvenanceBadge(Provenance.ESTIMATE, extra = tr("history from ${st.interval.label} candles", "geçmiş: ${st.interval.label} mumlardan"))
+                    if (history != null) ProvenanceBadge(Provenance.REST, extra = tr("history: value traded at each price (${history!!.trades} trades)", "geçmiş: her fiyatta işlem gören tutar (${history!!.trades} işlem)"))
                     if (depth.cols == 0) ProvenanceBadge(Provenance.REST, extra = tr("order-book recording starts now", "emir defteri kaydı şimdi başlıyor"))
                     else ProvenanceBadge(Provenance.LIVE_L2, extra = tr("recorded ${Fmt.ago(depth.colTime(0)).removeSuffix(" ago")}", "${Fmt.ago(depth.colTime(0)).removeSuffix(" önce")} kayıtlı"))
                 }

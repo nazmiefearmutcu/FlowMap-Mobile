@@ -79,6 +79,9 @@ fun FundingScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var history by remember { mutableStateOf<Map<Venue, List<FundingPoint>>>(emptyMap()) }
     var oi by remember { mutableStateOf<List<OiPoint>>(emptyList()) }
+    val market by settings.market.collectAsState()
+    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -114,11 +117,13 @@ fun FundingScreen() {
         }
     }
 
+    // The Home market decides the list: coins for Crypto, stock perpetuals for the US exchanges.
+    val inMarket = rows.filter { r -> val u = nonCoin?.get(r.symbol); if (market.isStock) u == "EQUITY" else u == null }
     val sorted = when (sort) {
-        0 -> rows.sortedByDescending { it.volume }
-        1 -> rows.sortedByDescending { maxOf(it.binance?.fundingRate.orNeg(), it.bybit?.fundingRate.orNeg()) }
-        2 -> rows.sortedBy { minOf(it.binance?.fundingRate.orPos(), it.bybit?.fundingRate.orPos()) }
-        else -> rows.sortedByDescending { it.maxAbs }
+        0 -> inMarket.sortedByDescending { it.volume }
+        1 -> inMarket.sortedByDescending { maxOf(it.binance?.fundingRate.orNeg(), it.bybit?.fundingRate.orNeg()) }
+        2 -> inMarket.sortedBy { minOf(it.binance?.fundingRate.orPos(), it.bybit?.fundingRate.orPos()) }
+        else -> inMarket.sortedByDescending { it.maxAbs }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {

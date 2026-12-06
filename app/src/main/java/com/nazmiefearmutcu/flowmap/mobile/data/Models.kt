@@ -27,7 +27,9 @@ enum class Interval(val ms: Long, val label: String, val binance: String, val by
     H8(28_800_000L, "8h", "8h", "", null, null),
     D3(259_200_000L, "3d", "3d", "", null, null),
     W1(604_800_000L, "1w", "1w", "W", null, null),
-    MN1(2_592_000_000L, "1M", "1M", "M", null, null);
+    MN1(2_592_000_000L, "1M", "1M", "M", null, null),
+    /** One-second candles, built on the phone from the venue's trades (no venue serves them). */
+    S1(1_000L, "1s", "", "", null, null);
 
     fun code(v: Venue): String = if (v == Venue.BINANCE) binance else bybit
 
@@ -35,7 +37,7 @@ enum class Interval(val ms: Long, val label: String, val binance: String, val by
     fun native(v: Venue): Boolean = code(v).isNotEmpty()
 
     /** The interval candles are folded from when a venue does not serve this one. */
-    val aggregateFrom: Interval get() = when (this) { H8 -> H4; D3 -> D1; else -> this }
+    val aggregateFrom: Interval get() = when (this) { H8 -> H4; D3 -> D1; S1 -> M1; else -> this }
 
     /** Open time of the candle containing [t]: weeks start on Monday, months on the 1st (UTC). */
     fun bucket(t: Long): Long = when (this) {
@@ -55,7 +57,7 @@ enum class Interval(val ms: Long, val label: String, val binance: String, val by
 
     companion object {
         /** Intervals of the technical chart, shortest first. */
-        val chartIntervals = listOf(M1, M3, M5, M15, M30, H1, H2, H4, H6, H8, H12, D1, D3, W1, MN1)
+        val chartIntervals = listOf(S1, M1, M3, M5, M15, M30, H1, H2, H4, H6, H8, H12, D1, D3, W1, MN1)
     }
 }
 

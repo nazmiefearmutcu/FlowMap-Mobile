@@ -51,6 +51,8 @@ import com.nazmiefearmutcu.flowmap.mobile.ui.components.SectionTitle
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.SplitBar
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 private val minSizes = listOf(0.0, 10_000.0, 100_000.0, 1_000_000.0)
 private val minLabels get() = listOf(tr("All sizes", "Tüm büyüklükler"), "≥ $10K", "≥ $100K", "≥ $1M")
@@ -65,6 +67,42 @@ fun LiqDataScreen() {
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     val symbols = listOf(null, "BTCUSDT", "ETHUSDT", "SOLUSDT")
     val list = st.recent.filter { it.usd >= minSizes[minIdx] && (symbols[symbolFilter] == null || it.symbol == symbols[symbolFilter]) }
+    // Recorded history: minute (last hour), hourly (last day) or daily (last 30 days) totals.
+    var rangeIx by com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPrefInt("liqdata.range", 1)
+    val ranges = listOf(Triple(tr("Minute · 1 h", "Dakikalık · 1 sa"), 3_600_000L, 60_000L), Triple(tr("Hourly · 24 h", "Saatlik · 24 sa"), 86_400_000L, 3_600_000L), Triple(tr("Daily · 30 d", "Günlük · 30 gün"), 30 * 86_400_000L, 86_400_000L))
+    val (rangeLabel, rangeMs, bucketMs) = ranges[rangeIx.coerceIn(0, 2)]
+    var series by remember { mutableStateOf(Triple(0L, DoubleArray(0), DoubleArray(0))) }
+    var top by remember { mutableStateOf<List<Triple<String, Double, Double>>>(emptyList()) }
+    var oldest by remember { mutableLongStateOf(0L) }
+    val base = symbols[symbolFilter]?.let { com.nazmiefearmutcu.flowmap.mobile.data.live.liqBase(it) }
+    LaunchedEffect(Unit) {
+        // OKX's 24-hour history for the largest coins fills the hourly view at once.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // Gate.io: every contract's liquidations, hour by hour (the last day at once, more later).
+            runCatching { com.nazmiefearmutcu.flowmap.mobile.data.exchange.Gate.ensure(AppGraph.archive, null, System.currentTimeMillis() - 30 * 86_400_000L, System.currentTimeMillis(), maxWindows = 48) }
+            for (f in listOf("BTC-USDT", "ETH-USDT", "SOL-USDT", "XRP-USDT", "DOGE-USDT")) runCatching { com.nazmiefearmutcu.flowmap.mobile.data.exchange.Okx.sync(AppGraph.archive, f) }
+        }
+    }
+    LaunchedEffect(rangeIx, symbolFilter) {
+        while (true) {
+            val end = (System.currentTimeMillis() / bucketMs + 1) * bucketMs
+            val start = end - rangeMs
+            val n = (rangeMs / bucketMs).toInt()
+            val (rows, t, o) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                AppGraph.archive.flush()
+                Triple(AppGraph.archive.totals(start, end, bucketMs, base), AppGraph.archive.topCoins(start, end, 10), AppGraph.archive.oldest(base))
+            }
+            val l = DoubleArray(n)
+            val s = DoubleArray(n)
+            for ((b, lv, sv) in rows) { val i = ((b - start) / bucketMs).toInt(); if (i in 0 until n) { l[i] = lv; s[i] = sv } }
+            series = Triple(start, l, s)
+            top = t
+            oldest = o
+            delay(if (bucketMs <= 60_000L) 5_000 else 30_000)
+            // Keep Gate's newest hour current (one request).
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.nazmiefearmutcu.flowmap.mobile.data.exchange.Gate.ensure(AppGraph.archive, null, System.currentTimeMillis() - 3_600_000L, System.currentTimeMillis(), maxWindows = 2) } }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
         item {
@@ -98,24 +136,38 @@ fun LiqDataScreen() {
         item {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Column {
-                    Text(tr("Last 60 minutes", "Son 60 dakika"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                    Text(tr("Shorts liquidated above, longs below", "Üstte likide olan short'lar, altta long'lar"), color = Fm.textDim, fontSize = 12.sp)
+                    Text(tr("Recorded liquidations", "Kayıtlı likidasyonlar"), color = Fm.text, fontWeight = FontWeight.SemiBold)
+                    Text(tr("Shorts liquidated above, longs below · tap a bar", "Üstte likide olan short'lar, altta long'lar · bir çubuğa dokun"), color = Fm.textDim, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    FilterChipRow(ranges.map { it.first }, setOf(rangeIx), { rangeIx = it })
                     Spacer(Modifier.height(8.dp))
-                    ResizableBox("liqdata.minutes", 120.dp, Modifier.fillMaxWidth(), minHeight = 70.dp, maxHeight = 520.dp) {
-                        MinuteBars(st.minuteLong, st.minuteShort, Modifier.fillMaxSize())
+                    val (sStart, sl, ss) = series
+                    Row {
+                        LabeledValue(tr("Total", "Toplam"), Fmt.usd(sl.sum() + ss.sum()), Modifier.weight(1f))
+                        LabeledValue(tr("Longs", "Long'lar"), Fmt.usd(sl.sum()), Modifier.weight(1f), valueColor = Fm.sell)
+                        LabeledValue(tr("Shorts", "Short'lar"), Fmt.usd(ss.sum()), Modifier.weight(1f), valueColor = Fm.buy)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    ResizableBox("liqdata.minutes", 150.dp, Modifier.fillMaxWidth(), minHeight = 70.dp, maxHeight = 520.dp) {
+                        TimeBars(sStart, bucketMs, sl, ss, Modifier.fillMaxSize())
+                    }
+                    Text(
+                        tr("Gate.io's published history (about a year, filled in as you browse), OKX's last 24 hours, and Binance, Bybit and OKX as they happen. ", "Gate.io'nun yayınladığı geçmiş (yaklaşık bir yıl, gezdikçe dolar), OKX'in son 24 saati ve Binance, Bybit, OKX canlı kayıtları. ") +
+                            if (oldest > 0) tr("Recorded since ${Fmt.dateTime(oldest)}.", "${Fmt.dateTime(oldest)} tarihinden beri kayıtlı.") else tr("Nothing recorded yet.", "Henüz kayıt yok."),
+                        color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }
-        if (st.bySymbol.isNotEmpty()) {
-            item { SectionTitle(tr("By symbol", "Sembole göre")) }
-            items(st.bySymbol.take(8), key = { "s" + it.first }) { (sym, t) ->
+        if (top.isNotEmpty()) {
+            item { SectionTitle(tr("By coin · $rangeLabel", "Coine göre · $rangeLabel")) }
+            items(top, key = { "s" + it.first }) { (sym, l, s) ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(sym.removeSuffix("USDT"), color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(70.dp))
+                    Text(sym, color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(70.dp))
                     Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                        SplitBar(if (t.totalUsd > 0) (t.longUsd / t.totalUsd).toFloat() else 0.5f, Fm.sell, Fm.buy, height = 6.dp)
+                        SplitBar(if (l + s > 0) (l / (l + s)).toFloat() else 0.5f, Fm.sell, Fm.buy, height = 6.dp)
                     }
-                    Text(Fmt.usd(t.totalUsd), color = Fm.text, style = Fm.num, fontSize = 13.sp, modifier = Modifier.width(76.dp))
+                    Text(Fmt.usd(l + s), color = Fm.text, style = Fm.num, fontSize = 13.sp, modifier = Modifier.width(76.dp))
                 }
             }
         }
@@ -150,6 +202,40 @@ private fun LiqRow(l: Liquidation, now: Long) {
             Text(Fmt.usd(l.usd), color = c, fontWeight = FontWeight.Bold, style = Fm.num, fontSize = if (l.usd >= 100_000) 17.sp else 14.sp)
         }
         HorizontalDivider(color = Fm.outline.copy(alpha = 0.4f), modifier = Modifier.padding(horizontal = 16.dp))
+    }
+}
+
+/** Long (down) and short (up) totals per bucket; tap a bar to read its time and values. */
+@Composable
+private fun TimeBars(start: Long, bucketMs: Long, longs: DoubleArray, shorts: DoubleArray, modifier: Modifier) {
+    var sel by remember(start, bucketMs) { mutableStateOf(-1) }
+    val n = longs.size
+    Box(modifier) {
+        Canvas(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Fm.bg)
+                .pointerInput(n) { detectTapGestures { p -> if (n > 0) { val i = (p.x / size.width * n).toInt().coerceIn(0, n - 1); sel = if (sel == i) -1 else i } } },
+        ) {
+            if (n == 0) return@Canvas
+            val max = maxOf(longs.maxOrNull() ?: 0.0, shorts.maxOrNull() ?: 0.0).takeIf { it > 0 } ?: 1.0
+            val mid = size.height / 2
+            val w = size.width / n
+            drawLine(Fm.outline, Offset(0f, mid), Offset(size.width, mid))
+            for (i in 0 until n) {
+                val hs = (shorts[i] / max * (mid - 4)).toFloat()
+                val hl = (longs[i] / max * (mid - 4)).toFloat()
+                val a = if (sel < 0 || sel == i) 1f else 0.4f
+                if (hs > 0) drawRect(Fm.buy.copy(alpha = a), Offset(i * w + w * 0.1f, mid - hs), Size(w * 0.8f, hs))
+                if (hl > 0) drawRect(Fm.sell.copy(alpha = a), Offset(i * w + w * 0.1f, mid), Size(w * 0.8f, hl))
+            }
+        }
+        if (sel in 0 until n) {
+            val t = start + sel * bucketMs
+            Column(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(8.dp)).background(Fm.tooltipBg).padding(8.dp)) {
+                Text(if (bucketMs >= 86_400_000L) Fmt.format("yyyy-MM-dd", t) else Fmt.format("MM-dd HH:mm", t), color = Fm.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Longs ${Fmt.usd(longs[sel])}", "Long ${Fmt.usd(longs[sel])}"), color = Fm.sell, fontSize = 12.sp, style = Fm.num)
+                Text(tr("Shorts ${Fmt.usd(shorts[sel])}", "Short ${Fmt.usd(shorts[sel])}"), color = Fm.buy, fontSize = 12.sp, style = Fm.num)
+            }
+        }
     }
 }
 

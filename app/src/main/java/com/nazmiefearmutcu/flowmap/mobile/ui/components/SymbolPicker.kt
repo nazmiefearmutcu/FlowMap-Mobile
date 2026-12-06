@@ -101,6 +101,12 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
         if (stocks && q.isEmpty()) directory.filter { "US:${it.ticker}" in watch } else emptyList()
     }
     val first = stocksFirst(q, stockHits, list.associate { it.base to it.symbol }, nonCoin)
+    // A stock perpetual is listed right under its stock, so "Nvidia" shows NVDA, then NVDAUSDT.
+    val linked: Map<String, Ticker> = remember(stockHits, tickers, nonCoin) {
+        val nc = nonCoin ?: return@remember emptyMap()
+        stockHits.mapNotNull { h -> tickers.firstOrNull { it.base == h.ticker && nc[it.symbol] == "EQUITY" }?.let { h.ticker to it } }.toMap()
+    }
+    val perpsRest = if (first) list.filter { t -> linked.values.none { it.symbol == t.symbol } } else list
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Fm.surface) {
         Column(Modifier.padding(horizontal = 16.dp)) {
@@ -120,19 +126,23 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
             error?.let { ErrorBanner(it, modifier = Modifier.padding(top = 8.dp)) }
             if (stocks && directoryError && q.isNotEmpty()) Text(tr("US stock list unavailable offline.", "ABD hisse listesi çevrimdışıyken kullanılamıyor."), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(top = 8.dp)) {
-                fun LazyListScope.stockSection(items: List<StockListing>, title: String) {
+                fun LazyListScope.stockSection(items: List<StockListing>, title: String, withLinked: Boolean) {
                     if (items.isEmpty()) return
                     item(key = "h-stocks") { SectionLabel(title) }
-                    items(items, key = { "s-" + it.ticker }) { s -> StockRow(s, "US:${s.ticker}" in watch, { settings.toggleWatch("US:${s.ticker}") }) { onPick(s.symbol) } }
+                    items.forEach { s ->
+                        item(key = "s-" + s.ticker) { StockRow(s, "US:${s.ticker}" in watch, { settings.toggleWatch("US:${s.ticker}") }) { onPick(s.symbol) } }
+                        val perp = if (withLinked) linked[s.ticker] else null
+                        if (perp != null) item(key = "l-" + perp.symbol) { PerpRow(perp, perp.symbol in watch, nonCoin?.get(perp.symbol), { settings.toggleWatch(perp.symbol) }) { onPick(perp.symbol) } }
+                    }
                 }
-                fun LazyListScope.perpSection() {
-                    if (list.isEmpty()) return
+                fun LazyListScope.perpSection(perps: List<Ticker>) {
+                    if (perps.isEmpty()) return
                     if (stocks && (stockHits.isNotEmpty() || watchedStocks.isNotEmpty())) item(key = "h-perps") { SectionLabel(tr("Perpetual futures · ${venue.short}", "Vadeli işlemler · ${venue.short}")) }
-                    items(list, key = { it.symbol }) { t -> PerpRow(t, t.symbol in watch, nonCoin?.get(t.symbol), { settings.toggleWatch(t.symbol) }) { onPick(t.symbol) } }
+                    items(perps, key = { it.symbol }) { t -> PerpRow(t, t.symbol in watch, nonCoin?.get(t.symbol), { settings.toggleWatch(t.symbol) }) { onPick(t.symbol) } }
                 }
-                if (q.isEmpty()) stockSection(watchedStocks, tr("Watched US stocks", "İzlenen ABD hisseleri"))
-                if (first) { stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE")); perpSection() }
-                else { perpSection(); stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE")) }
+                if (q.isEmpty()) stockSection(watchedStocks, tr("Watched US stocks", "İzlenen ABD hisseleri"), false)
+                if (first) { stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE"), true); perpSection(perpsRest) }
+                else { perpSection(list); stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE"), false) }
             }
             Spacer(Modifier.heightIn(min = 24.dp))
         }

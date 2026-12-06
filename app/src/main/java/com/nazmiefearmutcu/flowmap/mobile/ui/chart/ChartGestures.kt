@@ -97,43 +97,62 @@ internal fun axisZoom(prevSpan: Float, curSpan: Float): Float =
     if (prevSpan > MIN_AXIS_SPAN_PX && curSpan > MIN_AXIS_SPAN_PX) (curSpan / prevSpan).coerceIn(0.5f, 2f) else 1f
 
 /**
- * Keeps a two-finger drag a pure pan until the fingers clearly spread or pinch on an axis
- * (span changed by more than [ZOOM_UNLOCK] since the fingers landed). The natural few-percent
- * wobble of a two-finger drag therefore never rescales the chart. Once an axis unlocks, the
- * change accumulated so far is applied at once, then zoom follows the fingers frame by frame.
+ * Two-finger zoom with an axis lock. The fingers must first move apart or together by
+ * [UNLOCK_PX] of span (a two-finger drag stays a pure pan). The axis is then chosen once for the
+ * whole gesture from the absolute span changes: mostly vertical zooms price only, mostly
+ * horizontal zooms time only, and only a clearly diagonal pinch zooms both (fingers placed one
+ * above the other always zoom price only, side by side time only). Absolute pixels are
+ * used, not ratios: with the fingers nearly aligned vertically the horizontal span is tiny, and a
+ * few pixels of wobble would otherwise read as a large horizontal zoom.
  */
 internal class PinchGate {
     private var startX = 0f
     private var startY = 0f
     private var appliedX = 1f
     private var appliedY = 1f
-    var xUnlocked = false
-        private set
-    var yUnlocked = false
-        private set
+    /** 0 undecided, 1 time only, 2 price only, 3 both. Kept for the whole gesture. */
+    private var mode = 0
+    val xUnlocked: Boolean get() = mode == 1 || mode == 3
+    val yUnlocked: Boolean get() = mode == 2 || mode == 3
 
-    /** Call when the set of fingers changes; spans are measured from here. */
+    /** Call when the set of fingers changes; spans are measured from here (the axis lock stays). */
     fun reset(spanX: Float, spanY: Float) {
         startX = spanX; startY = spanY; appliedX = 1f; appliedY = 1f
     }
 
     /** Zoom factors to apply this frame for the current spans. */
-    fun factors(spanX: Float, spanY: Float): Pair<Float, Float> =
-        axis(spanX, startX, xUnlocked, appliedX) { u, a -> xUnlocked = u; appliedX = a } to
-            axis(spanY, startY, yUnlocked, appliedY) { u, a -> yUnlocked = u; appliedY = a }
+    fun factors(spanX: Float, spanY: Float): Pair<Float, Float> {
+        if (mode == 0) {
+            val dx = abs(spanX - startX)
+            val dy = abs(spanY - startY)
+            if (maxOf(dx, dy) < UNLOCK_PX) return 1f to 1f
+            mode = when {
+                // Fingers placed one above the other zoom price; side by side zoom time.
+                startY > startX * ALIGNED -> 2
+                startX > startY * ALIGNED -> 1
+                dy > dx * DOMINANCE -> 2
+                dx > dy * DOMINANCE -> 1
+                else -> 3
+            }
+        }
+        val fx = if (xUnlocked) axis(spanX, startX, appliedX).also { appliedX *= it } else 1f
+        val fy = if (yUnlocked) axis(spanY, startY, appliedY).also { appliedY *= it } else 1f
+        return fx to fy
+    }
 
-    private inline fun axis(cur: Float, start: Float, unlocked: Boolean, applied: Float, set: (Boolean, Float) -> Unit): Float {
+    /** The part of the total change since [start] that has not been applied yet. */
+    private fun axis(cur: Float, start: Float, applied: Float): Float {
         if (start <= MIN_AXIS_SPAN_PX || cur <= MIN_AXIS_SPAN_PX) return 1f
-        val total = cur / start
-        if (!unlocked && kotlin.math.abs(total - 1f) < ZOOM_UNLOCK) return 1f
-        // Apply only the part of the total change not applied yet (the whole of it on unlock).
-        val f = (total / applied).coerceIn(0.5f, 2f)
-        set(true, applied * f)
-        return f
+        return ((cur / start) / applied).coerceIn(0.5f, 2f)
     }
 
     companion object {
-        const val ZOOM_UNLOCK = 0.08f
+        /** Span change (px) before a two-finger gesture may zoom. */
+        const val UNLOCK_PX = 36f
+        /** How much one axis must dominate the other to zoom alone. */
+        const val DOMINANCE = 1.8f
+        /** Finger spans this much longer on one axis mean the fingers lie along that axis. */
+        const val ALIGNED = 2.5f
     }
 }
 

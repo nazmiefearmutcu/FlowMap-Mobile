@@ -39,6 +39,10 @@ import androidx.compose.ui.graphics.Color
 import com.nazmiefearmutcu.flowmap.mobile.data.ChartView
 import com.nazmiefearmutcu.flowmap.mobile.data.ChartZone
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.DropdownChip
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.FilterChipRow
+import androidx.compose.ui.graphics.toArgb
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.alerts.AlertsSheet
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Accent
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ColorStyle
@@ -75,7 +79,6 @@ const val DESKTOP_URL = "https://github.com/nazmiefearmutcu/FlowMap-Trade-Termin
 fun MeScreen() {
     val s = AppGraph.settings
     val venue by s.venue.collectAsState()
-    val style by s.style.collectAsState()
     val palette by s.palette.collectAsState()
     val haptics by s.haptics.collectAsState()
     val keepOn by s.keepScreenOn.collectAsState()
@@ -84,6 +87,10 @@ fun MeScreen() {
     val accent by s.accent.collectAsState()
     val colorStyle by s.colorStyle.collectAsState()
     val redUp by s.redUp.collectAsState()
+    val customAccent by s.customAccent.collectAsState()
+    val customUp by s.customUp.collectAsState()
+    val customDown by s.customDown.collectAsState()
+    var picking by remember { mutableStateOf<String?>(null) }
     val chartView by s.chartView.collectAsState()
     val zone by s.zone.collectAsState()
     val alerts by AppGraph.alerts.items.collectAsState()
@@ -127,24 +134,34 @@ fun MeScreen() {
                 Text(tr("Theme", "Tema"), color = Fm.text, fontWeight = FontWeight.SemiBold)
                 Segmented(ThemeMode.entries.map { it.label }, theme.ordinal, { s.setTheme(ThemeMode.entries[it]) })
                 Text(tr("Accent colour", "Vurgu rengi"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(tr("Used for selected tabs, buttons, links, switches and the live marker.", "Seçili sekmeler, düğmeler, bağlantılar, anahtarlar ve canlı işaret için kullanılır."), color = Fm.textDim, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Accent.entries.forEach { a ->
                         val c = if (Fm.dark) a.onDark else a.onLight
                         Box(
-                            Modifier.size(36.dp).clip(CircleShape).background(c).border(3.dp, if (a == accent) Fm.text else Color.Transparent, CircleShape)
-                                .clickable { s.setAccent(a) },
+                            Modifier.size(36.dp).clip(CircleShape).background(c).border(3.dp, if (a == accent && customAccent == 0) Fm.text else Color.Transparent, CircleShape)
+                                .clickable { s.setAccent(a); s.setCustomAccent(0) },
                         )
                     }
+                    // Any other colour.
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape)
+                            .background(if (customAccent != 0) Color(customAccent) else Fm.surfaceTop)
+                            .border(3.dp, if (customAccent != 0) Fm.text else Fm.outline, CircleShape)
+                            .clickable { picking = "accent" },
+                        contentAlignment = Alignment.Center,
+                    ) { if (customAccent == 0) Text("+", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                 }
                 Text(tr("Up and down colours", "Yükseliş ve düşüş renkleri"), color = Fm.text, fontWeight = FontWeight.SemiBold)
                 Segmented(listOf(tr("Green up · red down", "Yeşil yükseliş · kırmızı düşüş"), tr("Red up · green down", "Kırmızı yükseliş · yeşil düşüş")), if (redUp) 1 else 0, { s.setRedUp(it == 1) })
-                Segmented(ColorStyle.entries.map { it.label }, colorStyle.ordinal, { s.setColorStyle(ColorStyle.entries[it]) })
+                FilterChipRow(ColorStyle.entries.map { it.label }, if (customUp == 0 && customDown == 0) setOf(colorStyle.ordinal) else emptySet(), { s.setColorStyle(ColorStyle.entries[it]); s.setCustomUp(0); s.setCustomDown(0) })
+                Text(tr("Tap a colour to pick your own; it is used for candles, changes and order flow everywhere.", "Kendi rengini seçmek için bir renge dokun; mumlarda, değişimlerde ve emir akışında her yerde kullanılır."), color = Fm.textDim, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Rising ", "Yükseliş "), color = Fm.textDim, fontSize = 13.sp)
-                    Box(Modifier.size(width = 26.dp, height = 12.dp).clip(RoundedCornerShape(3.dp)).background(Fm.up))
-                    Spacer(Modifier.width(14.dp))
-                    Text(tr("Falling ", "Düşüş "), color = Fm.textDim, fontSize = 13.sp)
-                    Box(Modifier.size(width = 26.dp, height = 12.dp).clip(RoundedCornerShape(3.dp)).background(Fm.down))
+                    ColorSwatch(tr("Rising", "Yükseliş"), Fm.up, { picking = "up" })
+                    Spacer(Modifier.width(18.dp))
+                    ColorSwatch(tr("Falling", "Düşüş"), Fm.down, { picking = "down" })
+                    Spacer(Modifier.weight(1f))
+                    CandlePreview()
                 }
             }
         }
@@ -185,25 +202,21 @@ fun MeScreen() {
         SectionTitle(tr("Display", "Ekran"))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("Heatmap style", "Isı haritası stili"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Segmented(ChartStyle.entries.map { it.label }, style.ordinal, { s.setStyle(ChartStyle.entries[it]) })
-                Text(tr("Colour ramp", "Renk skalası"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Segmented(HeatPalette.entries.map { it.label }, palette.ordinal, { s.setPalette(HeatPalette.entries[it]) })
+                Text(tr("Heatmap colour ramp", "Isı haritası renk skalası"), color = Fm.text, fontWeight = FontWeight.SemiBold)
+                Text(tr("Colours of the order-book heatmap and the liquidation heatmap: dark is little, bright is a lot.", "Emir defteri ve likidasyon ısı haritalarının renkleri: koyu az, parlak çok demektir."), color = Fm.textDim, fontSize = 12.sp)
+                HeatPalette.entries.forEach { hp ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (hp == palette) Fm.cyan.copy(alpha = 0.12f) else Color.Transparent)
+                            .border(1.dp, if (hp == palette) Fm.cyan else Color.Transparent, RoundedCornerShape(10.dp))
+                            .clickable { s.setPalette(hp) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(hp.label, color = if (hp == palette) Fm.cyan else Fm.text, fontWeight = FontWeight.Medium, modifier = Modifier.width(84.dp))
+                        Box(Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(0, 48, 96, 144, 192, 255).map { Color(hp.lut[it]) })))
+                    }
+                }
                 ToggleRow(tr("Haptic feedback", "Titreşim geri bildirimi"), tr("Vibrate when the crosshair appears", "Artı imleci çıkınca titreşsin"), haptics, s::setHaptics)
                 ToggleRow(tr("Keep screen on", "Ekranı açık tut"), tr("While the live chart is open", "Canlı grafik açıkken"), keepOn, s::setKeepScreenOn)
-            }
-        }
-
-        SectionTitle(tr("Gestures", "Hareketler"))
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Gesture(Icons.Default.PanTool, tr("One finger", "Tek parmak"), tr("Drag anywhere to move through time and price. Flick to glide.", "Zaman ve fiyatta gezinmek için herhangi bir yeri sürükle. Hızlıca kaydırırsan kaymaya devam eder."))
-                Gesture(Icons.Default.ZoomIn, tr("Two or more fingers", "İki ya da daha fazla parmak"), tr("Pinch sideways to zoom time, up-down to zoom price, diagonally for both. Move fingers together to pan.", "Zamanı yakınlaştırmak için yatay, fiyatı yakınlaştırmak için dikey, ikisi için çapraz kıstır. Kaydırmak için parmakları birlikte hareket ettir."))
-                Gesture(Icons.Default.TouchApp, tr("Tap / long-press", "Dokun / basılı tut"), tr("Tap to inspect a point, tap again to hide. Long-press and drag to scrub.", "Bir noktayı incelemek için dokun, gizlemek için yeniden dokun. Basılı tutup sürükleyerek gez."))
-                Gesture(Icons.Default.Height, tr("Axes", "Eksenler"), tr("Drag the price axis to stretch price, the time axis to stretch time. Double-tap an axis to auto-fit.", "Fiyatı germek için fiyat eksenini, zamanı germek için zaman eksenini sürükle. Otomatik sığdırmak için eksene çift dokun."))
-                Gesture(Icons.Default.ZoomOutMap, tr("Double-tap", "Çift dokunma"), tr("Resets the view. The LIVE button returns to the newest data.", "Görünümü sıfırlar. CANLI düğmesi en yeni veriye döner."))
-                Gesture(Icons.Default.DragHandle, tr("Grips", "Tutamaçlar"), tr("Drag the grip between a chart and the panel under it, or between indicator panes, to resize them. Double-tap a grip to collapse or restore.", "Grafik ile altındaki panel ya da gösterge panelleri arasındaki tutamacı sürükleyerek boyutlandır. Daraltmak ya da geri açmak için tutamaca çift dokun."))
-                Gesture(Icons.Default.ScreenRotation, tr("Landscape", "Yatay"), tr("Turn the phone sideways on the Chart tab, or tap ⛶, for a full-screen chart.", "Tam ekran grafik için Grafik sekmesinde telefonu yan çevir ya da ⛶ simgesine dokun."))
             }
         }
 
@@ -216,8 +229,8 @@ fun MeScreen() {
                     color = Fm.text, fontSize = 14.sp,
                 )
                 Text(
-                    tr("Liquidation heatmaps and maps are estimates computed on the device from candles, open interest and taker flow. ", "Likidasyon ısı haritaları ve haritaları cihazda mumlar, açık pozisyon ve agresif işlem akışından hesaplanan tahminlerdir. ") +
-                        tr("No venue publishes where positions would be liquidated. Order-book heatmaps are recorded live from the venue while the app is open.", "Hiçbir borsa pozisyonların nerede likide olacağını yayınlamaz. Emir defteri ısı haritaları uygulama açıkken borsadan canlı kaydedilir."),
+                    tr("Nothing is modelled or estimated. The liquidation heatmap shows liquidations the venues reported (OKX history plus what this phone recorded from Binance, Bybit and OKX). ", "Hiçbir şey modellenmez ya da tahmin edilmez. Likidasyon ısı haritası borsaların bildirdiği likidasyonları gösterir (OKX geçmişi ve bu telefonun Binance, Bybit ve OKX'ten kaydettikleri). ") +
+                        tr("The liquidation map shows the exact liquidation prices of open Hyperliquid positions, which are public on chain. Order-book heatmaps are recorded live from the venue.", "Likidasyon haritası, zincir üstünde herkese açık olan Hyperliquid pozisyonlarının kesin likidasyon fiyatlarını gösterir. Emir defteri ısı haritaları borsadan canlı kaydedilir."),
                     color = Fm.textDim, fontSize = 13.sp,
                 )
                 Text(
@@ -227,11 +240,30 @@ fun MeScreen() {
                 LinkRow(tr("FlowMap desktop (Windows, macOS, Linux)", "FlowMap masaüstü (Windows, macOS, Linux)")) { open(DESKTOP_URL) }
                 LinkRow(tr("Licence: Apache 2.0", "Lisans: Apache 2.0")) { open("https://www.apache.org/licenses/LICENSE-2.0") }
                 Text(tr("Price alerts are checked on this phone from public tickers; nothing is sent to FlowMap. Charts never place orders.", "Fiyat alarmları bu telefonda herkese açık fiyat verilerinden denetlenir; FlowMap'e hiçbir şey gönderilmez. Grafikler asla emir vermez."), color = Fm.textDim, fontSize = 12.sp)
-                Text(tr("Data: Binance, Bybit, alternative.me and the publishers named on each story. Their terms of use apply.", "Veri: Binance, Bybit, alternative.me ve her haberde adı geçen yayıncılar. Onların kullanım koşulları geçerlidir."), color = Fm.textFaint, fontSize = 12.sp)
+                Text(tr("Data: Binance, Bybit, OKX, Hyperliquid, Nasdaq, Yahoo Finance, CNN (stock-market Fear & Greed), alternative.me and the publishers named on each story. Their terms of use apply.", "Veri: Binance, Bybit, OKX, Hyperliquid, Nasdaq, Yahoo Finance, CNN (hisse piyasası Korku ve Açgözlülük), alternative.me ve her haberde adı geçen yayıncılar. Onların kullanım koşulları geçerlidir."), color = Fm.textFaint, fontSize = 12.sp)
             }
         }
     }
     if (showAlerts) AlertsSheet(onNew = null, onOpen = { s.setSymbol(it) }, onDismiss = { showAlerts = false })
+    when (picking) {
+        "accent" -> ColorPickerSheet(tr("Accent colour", "Vurgu rengi"), Fm.cyan, { s.setCustomAccent(it.toArgb()) }, { picking = null }, onReset = { s.setCustomAccent(0) })
+        "up" -> ColorPickerSheet(tr("Rising colour", "Yükseliş rengi"), Fm.up, { c -> if (redUp) s.setCustomDown(c.toArgb()) else s.setCustomUp(c.toArgb()) }, { picking = null }, onReset = { s.setCustomUp(0); s.setCustomDown(0) })
+        "down" -> ColorPickerSheet(tr("Falling colour", "Düşüş rengi"), Fm.down, { c -> if (redUp) s.setCustomUp(c.toArgb()) else s.setCustomDown(c.toArgb()) }, { picking = null }, onReset = { s.setCustomUp(0); s.setCustomDown(0) })
+    }
+}
+
+/** Three small candles in the current rising and falling colours. */
+@Composable
+private fun CandlePreview() {
+    androidx.compose.foundation.Canvas(Modifier.size(width = 54.dp, height = 34.dp)) {
+        val w = size.width / 3
+        listOf(Triple(0.15f, 0.75f, true), Triple(0.35f, 0.95f, false), Triple(0.05f, 0.55f, true)).forEachIndexed { i, (top, bottom, up) ->
+            val c = if (up) Fm.up else Fm.down
+            val x = w * i + w / 2
+            drawLine(c, androidx.compose.ui.geometry.Offset(x, size.height * (top - 0.05f).coerceAtLeast(0f)), androidx.compose.ui.geometry.Offset(x, size.height * (bottom + 0.05f).coerceAtMost(1f)), 2f)
+            drawRect(c, androidx.compose.ui.geometry.Offset(x - w * 0.3f, size.height * (top + 0.1f)), androidx.compose.ui.geometry.Size(w * 0.6f, size.height * (bottom - top - 0.2f)))
+        }
+    }
 }
 
 @Composable
@@ -242,18 +274,6 @@ private fun ToggleRow(title: String, detail: String, value: Boolean, onChange: (
             Text(detail, color = Fm.textDim, fontSize = 12.sp)
         }
         Switch(value, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Fm.cyan, checkedThumbColor = Fm.bg))
-    }
-}
-
-@Composable
-private fun Gesture(icon: ImageVector, title: String, detail: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Icon(icon, null, tint = Fm.cyan, modifier = Modifier.padding(top = 2.dp))
-        Spacer(Modifier.width(12.dp))
-        Column {
-            Text(title, color = Fm.text, fontWeight = FontWeight.SemiBold)
-            Text(detail, color = Fm.textDim, fontSize = 13.sp)
-        }
     }
 }
 
