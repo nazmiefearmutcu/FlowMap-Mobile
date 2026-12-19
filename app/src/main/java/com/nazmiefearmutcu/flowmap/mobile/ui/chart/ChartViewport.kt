@@ -100,6 +100,23 @@ class ChartViewport {
     fun pxToY(py: Float): Double = fromSpace(pxToSpace(py))
     private fun pxToSpace(py: Float): Double = yMax - (if (invertY) plotH - py else py) / plotH * ySpan
 
+    /** Show the full history with a little room before the first and after the last bar. */
+    internal fun showHistory(first: Long, end: Long) {
+        if (!initialized || end <= first) return
+        val span = max(minXSpan, (end - first) / 0.90)
+        val right = end + span * 0.08
+        follow = true
+        autoY = true
+        set(right - span, right, yMin, yMax)
+    }
+
+    /** Start the next page before a fast pan can expose the left edge. */
+    internal fun needsHistory(first: Long, intervalMs: Long): Boolean {
+        val span = xSpan
+        if (span < intervalMs) return false // no chart window yet
+        return xMin <= first + min(span * 0.75, 300.0 * intervalMs)
+    }
+
     /** Moves the content by (dx, dy) pixels — the finger's movement. */
     fun pan(dx: Float, dy: Float) {
         val tx = -dx / plotW * xSpan

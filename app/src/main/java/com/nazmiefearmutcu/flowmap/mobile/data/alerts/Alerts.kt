@@ -52,6 +52,10 @@ data class PriceAlert(
     val triggeredAt: Long = 0L,
     /** Whether the condition held at the last check; an alert fires when it turns true. */
     val armed: Boolean = true,
+    /** Rings like an alarm clock until stopped, instead of a normal notification. */
+    val ring: Boolean = false,
+    /** Since when the alert has been waiting; touches in candles from here on count. */
+    val armedAt: Long = createdAt,
 ) {
     val isPrice: Boolean get() = kind == AlertKind.ABOVE || kind == AlertKind.BELOW
 
@@ -89,6 +93,21 @@ object AlertRules {
         }
     }
 
+    /**
+     * Evaluates a price alert against one-minute candles as well as the [last] price, so a level
+     * that was only touched between two checks still fires. A candle's high and low count only if
+     * the alert was already waiting when that candle opened; anything earlier is not its business.
+     * Returns the updated alert and the time of the touch, or null when it did not fire.
+     */
+    fun replay(a: PriceAlert, candles: List<com.nazmiefearmutcu.flowmap.mobile.data.Candle>, last: Double, now: Long = System.currentTimeMillis()): Pair<PriceAlert, Long?> {
+        if (!a.enabled || !a.isPrice || last.isNaN()) return a to null
+        fun hit(p: Double) = if (a.kind == AlertKind.ABOVE) p >= a.value else p <= a.value
+        if (!a.armed) return (if (hit(last)) a else a.copy(armed = true, armedAt = now)) to null
+        val touch = candles.firstOrNull { it.t >= a.armedAt && hit(if (a.kind == AlertKind.ABOVE) it.h else it.l) }
+        val at = touch?.let { minOf(it.t + 59_000L, now) } ?: if (hit(last)) now else return a to null
+        return a.copy(armed = false, triggeredAt = at, enabled = a.repeat) to at
+    }
+
     /** New alerts start disarmed when their condition already holds at the current price. */
     fun initialArmed(kind: AlertKind, value: Double, last: Double, changePct: Double): Boolean = when (kind) {
         AlertKind.ABOVE -> last < value
@@ -111,21 +130,13 @@ class AlertStore(private val prefs: SharedPreferences) {
     @Synchronized fun remove(id: Long) { _items.value = _items.value.filterNot { it.id == id }; save() }
     @Synchronized fun clearTriggered() { _items.value = _items.value.filter { it.enabled }; save() }
 
-    /** Applies [t] tickers to every active alert; returns those that fired. */
+    /** Stores a checked alert unless it was changed or deleted meanwhile; announces it when it [fired]. */
     @Synchronized
-    fun evaluate(tickers: Map<Pair<Venue, String>, Ticker>): List<PriceAlert> {
-        val fired = ArrayList<PriceAlert>()
-        var changed = false
-        val next = _items.value.map { a ->
-            val t = tickers[a.venue to a.symbol] ?: return@map a
-            val (n, f) = AlertRules.step(a, t)
-            if (n != a) changed = true
-            if (f) fired += n
-            n
-        }
-        if (changed) { _items.value = next; save() }
-        fired.forEach { _fired.tryEmit(it) }
-        return fired
+    fun commit(before: PriceAlert, after: PriceAlert, fired: Boolean): Boolean {
+        if (_items.value.none { it == before }) return false
+        if (before != after) { _items.value = _items.value.map { if (it.id == after.id) after else it }; save() }
+        if (fired) _fired.tryEmit(after)
+        return true
     }
 
     private fun save() { prefs.edit().putString(KEY, encode(_items.value)).apply() }
@@ -135,7 +146,7 @@ class AlertStore(private val prefs: SharedPreferences) {
 
         fun encode(list: List<PriceAlert>): String = JSONArray(list.map { a ->
             JSONObject().put("id", a.id).put("v", a.venue.name).put("s", a.symbol).put("k", a.kind.name).put("x", a.value)
-                .put("r", a.repeat).put("e", a.enabled).put("n", a.note).put("c", a.createdAt).put("t", a.triggeredAt).put("a", a.armed)
+                .put("r", a.repeat).put("e", a.enabled).put("n", a.note).put("c", a.createdAt).put("t", a.triggeredAt).put("a", a.armed).put("g", a.ring).put("w", a.armedAt)
         }).toString()
 
         fun decode(s: String?): List<PriceAlert> {
@@ -148,6 +159,7 @@ class AlertStore(private val prefs: SharedPreferences) {
                         id = o.getLong("id"), venue = Venue.valueOf(o.getString("v")), symbol = o.getString("s"), kind = AlertKind.valueOf(o.getString("k")),
                         value = o.getDouble("x"), repeat = o.optBoolean("r"), enabled = o.optBoolean("e", true), note = o.optString("n"),
                         createdAt = o.optLong("c"), triggeredAt = o.optLong("t"), armed = o.optBoolean("a", true),
+                        ring = o.optBoolean("g"), armedAt = o.optLong("w", o.optLong("c")),
                     )
                 }
             } catch (_: Exception) {
@@ -157,41 +169,3 @@ class AlertStore(private val prefs: SharedPreferences) {
     }
 }
 
-/** Posts alert notifications on the device. */
-object AlertNotifier {
-    private const val CHANNEL = "price_alerts"
-
-    fun ensureChannel(ctx: Context) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(CHANNEL) == null) {
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Price alerts", "Fiyat alarmları"), NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = tr("Alerts you set on prices and 24 h changes", "Fiyat ve 24 saatlik değişim için kurduğun alarmlar")
-                })
-            }
-        }
-    }
-
-    fun canNotify(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    fun notify(ctx: Context, a: PriceAlert, t: Ticker?) {
-        ensureChannel(ctx)
-        if (!canNotify(ctx)) return
-        val open = PendingIntent.getActivity(
-            ctx, a.id.toInt(), Intent(ctx, MainActivity::class.java).putExtra("open_symbol", a.symbol).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val now = t?.let { tr(" · now ${Fmt.price(it.last)} (${Fmt.pct(it.changePct)})", " · şimdi ${Fmt.price(it.last)} (${Fmt.pct(it.changePct)})") } ?: ""
-        val n = NotificationCompat.Builder(ctx, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_alert)
-            .setContentTitle(tr("${a.display} alert", "${a.display} alarmı"))
-            .setContentText(a.describe() + now)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(a.describe() + now + if (a.note.isNotBlank()) "\n${a.note}" else ""))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(open)
-            .build()
-        try { NotificationManagerCompat.from(ctx).notify(a.id.toInt(), n) } catch (_: SecurityException) {}
-    }
-}

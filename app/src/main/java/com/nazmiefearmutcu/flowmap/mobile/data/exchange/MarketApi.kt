@@ -19,6 +19,9 @@ interface MarketApi {
 
     suspend fun candles(symbol: String, interval: Interval, startMs: Long, endMs: Long): List<Candle>
 
+    /** The latest [limit] bars at or before [endMs], including across gaps in trading. */
+    suspend fun candlesEndingAt(symbol: String, interval: Interval, endMs: Long, limit: Int): List<Candle>
+
     /** Open-interest history valued in USD. Venues keep only a limited window (Binance: 30 days). */
     suspend fun openInterest(symbol: String, interval: Interval, startMs: Long, endMs: Long): List<OiPoint>
 

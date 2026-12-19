@@ -5,6 +5,7 @@ import com.nazmiefearmutcu.flowmap.mobile.data.Candle
 import com.nazmiefearmutcu.flowmap.mobile.data.Http
 import com.nazmiefearmutcu.flowmap.mobile.data.HttpError
 import com.nazmiefearmutcu.flowmap.mobile.data.Interval
+import com.nazmiefearmutcu.flowmap.mobile.data.Market
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -205,21 +206,22 @@ object YahooStocks {
         else -> Long.MAX_VALUE
     }
 
-    private fun yahooTicker(t: String) = t.replace('.', '-').replace("$", "-P")
+    internal fun yahooTicker(t: String) = if (!Market.forTicker(t).us) t else t.replace('.', '-').replace("$", "-P")
 
     /** [prePost] adds pre-market (04:00–09:30) and after-hours bars to intraday intervals. */
     suspend fun chart(ticker: String, i: Interval, fromMs: Long?, toMs: Long?, range: String? = null, prePost: Boolean = false): Pair<StockQuote, List<Candle>> {
         val c = code(i) ?: throw IllegalArgumentException(com.nazmiefearmutcu.flowmap.mobile.core.tr("Interval ${i.label} not available for stocks", "${i.label} aralığı hisseler için yok"))
         val t = URLEncoder.encode(yahooTicker(ticker), "UTF-8")
         val span = if (range != null) "range=$range" else "period1=${(fromMs ?: 0) / 1000}&period2=${(toMs ?: System.currentTimeMillis()) / 1000}"
+        val useExtended = prePost && Market.forTicker(ticker).us && i.ms < Interval.D1.ms
         val body = try {
-            Http.get("$BASE$t?interval=$c&$span&includePrePost=${prePost && i.ms < Interval.D1.ms}&events=")
+            Http.get("$BASE$t?interval=$c&$span&includePrePost=${useExtended}&events=")
         } catch (e: HttpError) {
             // Yahoo answers 4xx with a JSON description (unknown symbol, range not available).
             val msg = runCatching { JSONObject(e.message?.substringAfter(": ") ?: "").getJSONObject("chart").getJSONObject("error").getString("description") }.getOrNull()
             throw HttpError(e.code, e.url, msg ?: com.nazmiefearmutcu.flowmap.mobile.core.tr("Stock data unavailable", "Hisse verisi alınamadı"))
         }
-        return parse(body, ticker, intervalMs = i.ms, prePost = prePost && i.ms < Interval.D1.ms)
+        return parse(body, ticker, intervalMs = i.ms, prePost = useExtended)
     }
 
     /**
@@ -254,8 +256,16 @@ object YahooStocks {
             }
         }
         val price = m.optDouble("regularMarketPrice", out.lastOrNull()?.c ?: Double.NaN)
-        val prev = m.optDouble("previousClose", Double.NaN).takeIf { !it.isNaN() } ?: m.optDouble("chartPreviousClose", Double.NaN)
-        val chg = m.optDouble("regularMarketChangePercent", Double.NaN).takeIf { !it.isNaN() } ?: if (prev > 0) (price / prev - 1) * 100 else Double.NaN
+        // chartPreviousClose is the baseline of the requested range, not yesterday's close.
+        val pct = m.optDouble("regularMarketChangePercent", Double.NaN)
+        val prev = m.optDouble("previousClose", Double.NaN).takeIf { it > 0.0 }
+            ?: when {
+                intervalMs == Interval.D1.ms && out.size >= 2 -> out[out.lastIndex - 1].c
+                pct.isFinite() && pct > -100 -> price / (1 + pct / 100)
+                m.optString("range") == "1d" -> m.optDouble("chartPreviousClose", Double.NaN)
+                else -> Double.NaN
+            }
+        val chg = pct.takeIf { it.isFinite() } ?: if (prev > 0) (price / prev - 1) * 100 else Double.NaN
         val period = m.optJSONObject("currentTradingPeriod")
         fun window(name: String): Pair<Long, Long>? = period?.optJSONObject(name)?.let { it.optLong("start") * 1000 to it.optLong("end") * 1000 }
         val pre = window("pre")

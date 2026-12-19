@@ -23,6 +23,7 @@ data class StockRow(
     val marketCap: Double,
     val sector: String,
     val industry: String,
+    val currency: String = "USD",
 ) {
     /** Traded value today, for "most active". */
     val dollarVolume: Double get() = last * volume
@@ -40,6 +41,11 @@ object NasdaqScreener {
     suspend fun load(market: Market, maxAgeMs: Long = 30_000): List<StockRow> = lock.withLock {
         val ex = market.exchange ?: return emptyList()
         cache[market]?.takeIf { System.currentTimeMillis() - it.first < maxAgeMs }?.let { return it.second }
+        if (market.region.isNotEmpty()) {
+            val rows = WorldStocks.load(market)
+            cache[market] = System.currentTimeMillis() to rows
+            return rows
+        }
         val body = Http.get("https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&exchange=$ex&download=true", Http.BROWSER_HEADERS)
         val rows = parse(body)
         cache[market] = System.currentTimeMillis() to rows
@@ -78,6 +84,9 @@ object UsIndices {
         Market.NYSE -> listOf("^NYA" to "NYSE Composite", "^DJI" to "Dow Jones", "^GSPC" to "S&P 500")
         Market.AMEX -> listOf("^XAX" to "NYSE American Composite", "^GSPC" to "S&P 500", "^RUT" to "Russell 2000")
         Market.CRYPTO -> emptyList()
+        Market.US -> listOf("^GSPC" to "S&P 500", "^IXIC" to "Nasdaq Composite", "^DJI" to "Dow Jones")
+        Market.TR -> listOf("XU100.IS" to "BIST 100", "XU030.IS" to "BIST 30", "XBANK.IS" to "BIST Banka")
+        else -> listOf(m.benchmark to m.benchmark.removePrefix("^").substringBefore("."))
     }
 
     suspend fun load(m: Market): List<IndexQuote> = coroutineScope {

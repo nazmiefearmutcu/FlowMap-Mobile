@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,7 +58,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import com.nazmiefearmutcu.flowmap.mobile.assistant.Bridge
+import com.nazmiefearmutcu.flowmap.mobile.assistant.Nav
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
+import com.nazmiefearmutcu.flowmap.mobile.ui.screens.assistant.AssistantScreen
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.nazmiefearmutcu.flowmap.mobile.ui.brand.PixelLogoIcon
 import com.nazmiefearmutcu.flowmap.mobile.ui.brand.PixelWordmark
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.chart.ChartScreen
@@ -74,6 +83,16 @@ class MainActivity : ComponentActivity() {
     /** Symbol to open on the chart, from a tapped alert notification. */
     private val openSymbol = mutableStateOf<String?>(null)
 
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> asked?.complete(r.values.all { it }) }
+
+    /** Android's permission dialog, for the assistant's tools. */
+    private suspend fun ask(list: List<String>): Boolean = withContext(Dispatchers.Main) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@withContext false
+        val d = CompletableDeferred<Boolean>().also { asked = it }
+        permissions.launch(list.toTypedArray())
+        withTimeoutOrNull(120_000L) { d.await() } ?: false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("open_symbol")?.let { openSymbol.value = it }
@@ -82,6 +101,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent?.getStringExtra("open_symbol")?.let { openSymbol.value = it }
+        Bridge.ask = ::ask
         applyBars(Fm.palette)
         setContent {
             val s = AppGraph.settings
@@ -124,6 +144,11 @@ class MainActivity : ComponentActivity() {
         AppGraph.setForeground(false)
         super.onStop()
     }
+
+    private companion object {
+        /** Outlives the activity, so a rotation while the dialog is open does not lose the answer. */
+        var asked: CompletableDeferred<Boolean>? = null
+    }
 }
 
 private enum class Dest(private val labelEn: String, val icon: ImageVector) {
@@ -144,12 +169,39 @@ private fun FlowMapRoot(openSymbol: MutableState<String?>) {
     val dest = Dest.entries.getOrElse(destIndex) { Dest.HOME }
     var homeTab by com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPrefInt("home_tab", 0)
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var assistant by rememberSaveable { mutableStateOf(false) }
     val accepted by AppGraph.settings.disclaimerAccepted.collectAsState()
+    val settings = AppGraph.settings
+    val interests by settings.personal.interests.collectAsState()
+    val editing by settings.editingInterests.collectAsState()
+    if (interests.markets.isEmpty() || editing) {
+        com.nazmiefearmutcu.flowmap.mobile.ui.components.InterestSetup(interests, {
+            settings.applyInterests(it)
+            destIndex = Dest.HOME.ordinal
+            homeTab = 0
+            fullscreen = false
+        }, { settings.editingInterests.value = false })
+        if (!accepted) DisclaimerDialog { settings.acceptDisclaimer() }
+        return
+    }
     // Turning the phone sideways on the Chart tab shows the chart alone, as on exchange apps.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hideChrome = fullscreen || (landscape && dest == Dest.CHART)
     LaunchedEffect(openSymbol.value) {
-        openSymbol.value?.let { AppGraph.settings.setSymbol(it); destIndex = Dest.CHART.ordinal; openSymbol.value = null }
+        openSymbol.value?.let { AppGraph.settings.setSymbol(it); destIndex = Dest.CHART.ordinal; assistant = false; openSymbol.value = null }
+    }
+    LaunchedEffect(Unit) {
+        Bridge.nav.collect { n ->
+            assistant = false
+            fullscreen = false
+            when (n) {
+                is Nav.Chart -> { AppGraph.settings.setSymbol(n.symbol); destIndex = Dest.CHART.ordinal }
+                is Nav.Screen -> when (val tab = listOf("overview", "liq_map", "liq_data", "long_short", "funding").indexOf(n.name)) {
+                    -1 -> destIndex = when (n.name) { "markets" -> Dest.MARKETS; "chart" -> Dest.CHART; "news" -> Dest.NEWS; "profile" -> Dest.ME; else -> Dest.HOME }.ordinal
+                    else -> { homeTab = tab; destIndex = Dest.HOME.ordinal }
+                }
+            }
+        }
     }
     val alertBanner = remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -164,12 +216,12 @@ private fun FlowMapRoot(openSymbol: MutableState<String?>) {
         if (fullscreen) fullscreen = false else destIndex = Dest.HOME.ordinal
     }
     val openChart: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); destIndex = Dest.CHART.ordinal }
-    val openLiqMap: (String) -> Unit = { s -> AppGraph.settings.setSymbol(s); homeTab = 1; destIndex = Dest.HOME.ordinal }
+    val openLiqMap: (String) -> Unit = { s -> settings.setMarket(com.nazmiefearmutcu.flowmap.mobile.data.Market.CRYPTO); settings.setSymbol(s); homeTab = 1; destIndex = Dest.HOME.ordinal }
 
     Column(Modifier.fillMaxSize().background(Fm.bg)) {
         Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)) {
             when (dest) {
-                Dest.HOME -> HomeScreen(homeTab, { homeTab = it }, openChart, fullscreen) { fullscreen = it }
+                Dest.HOME -> HomeScreen(homeTab, { homeTab = it }, openChart, { assistant = true }, fullscreen) { fullscreen = it }
                 Dest.MARKETS -> MarketsScreen(openChart, openLiqMap)
                 Dest.CHART -> ChartScreen(fullscreen) { fullscreen = it }
                 Dest.NEWS -> NewsScreen()
@@ -179,6 +231,7 @@ private fun FlowMapRoot(openSymbol: MutableState<String?>) {
         if (!hideChrome) BottomBar(dest) { destIndex = it.ordinal; fullscreen = false }
         else Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars))
     }
+    if (assistant) AssistantScreen { assistant = false }
     alertBanner.value?.let { msg ->
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars), contentAlignment = Alignment.TopCenter) {
             Text(
@@ -221,7 +274,7 @@ private fun DisclaimerDialog(onAccept: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("Welcome to FlowMap Mobile.", "FlowMap Mobile'a hoş geldin."), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Text(tr("FlowMap shows public market data from Binance, Bybit, OKX, Hyperliquid and Nasdaq. Every chart shows recorded data: nothing is modelled or estimated.", "FlowMap, Binance, Bybit, OKX, Hyperliquid ve Nasdaq'ın herkese açık piyasa verilerini gösterir. Her grafik kayıtlı veriyi gösterir: hiçbir şey modellenmez ya da tahmin edilmez."), color = Fm.textDim)
+                Text(tr("FlowMap shows public market data from Binance, Bybit, OKX, Hyperliquid, Nasdaq, TradingView and Yahoo Finance. Every chart shows recorded data: nothing is modelled or estimated.", "FlowMap, Binance, Bybit, OKX, Hyperliquid, Nasdaq, TradingView ve Yahoo Finance'ın herkese açık piyasa verilerini gösterir. Her grafik kayıtlı veriyi gösterir: hiçbir şey modellenmez ya da tahmin edilmez."), color = Fm.textDim)
                 Text(tr("It is not investment advice, is not a broker and cannot place trades. Data can be delayed or incomplete.", "Yatırım tavsiyesi değildir; FlowMap aracı kurum değildir ve işlem yapamaz. Veriler gecikmeli ya da eksik olabilir."), color = Fm.yellow)
                 Spacer(Modifier.height(2.dp))
             }

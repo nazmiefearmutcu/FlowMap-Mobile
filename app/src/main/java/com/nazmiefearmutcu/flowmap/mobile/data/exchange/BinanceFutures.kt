@@ -20,6 +20,11 @@ class BinanceFutures : MarketApi {
     override val venue = Venue.BINANCE
     private val base = "https://fapi.binance.com"
 
+    override suspend fun candlesEndingAt(symbol: String, interval: Interval, endMs: Long, limit: Int): List<Candle> {
+        val body = Http.get("$base/fapi/v1/klines?symbol=$symbol&interval=${interval.binance}&endTime=$endMs&limit=$limit")
+        return BinanceParse.klines(body)
+    }
+
     override suspend fun candles(symbol: String, interval: Interval, startMs: Long, endMs: Long): List<Candle> {
         val out = ArrayList<Candle>()
         for ((s, e) in pages(startMs, endMs, interval.ms, 1500)) {

@@ -44,7 +44,6 @@ class SecondFeed(val venue: Venue, override val symbol: String) : ChartFeed {
     override val state: StateFlow<ProData> = _state.asStateFlow()
     override val oi: StateFlow<List<OiPoint>> = MutableStateFlow(emptyList())
     private var job: Job? = null
-    private var olderJob: Job? = null
     @Volatile private var dirty = false
     private var version = 0L
     @Volatile private var historyLoaded = false
@@ -83,18 +82,20 @@ class SecondFeed(val venue: Venue, override val symbol: String) : ChartFeed {
 
     override fun stop() = scope.cancel()
 
-    private fun add(t: Trade) {
+    private fun add(t: Trade, older: Boolean = false) {
         val s = Math.floorDiv(t.t, 1000L) * 1000L
         val q = t.price * t.qty
         val c = seconds[s]
         seconds[s] = if (c == null) {
             Candle(s, t.price, t.price, t.price, t.price, t.qty, q, if (t.buyerIsTaker) q else 0.0)
         } else {
-            c.copy(h = maxOf(c.h, t.price), l = minOf(c.l, t.price), c = t.price, volume = c.volume + t.qty, quoteVolume = c.quoteVolume + q,
+            c.copy(o = if (older) t.price else c.o, h = maxOf(c.h, t.price), l = minOf(c.l, t.price),
+                c = if (older) c.c else t.price, volume = c.volume + t.qty, quoteVolume = c.quoteVolume + q,
                 takerBuyQuote = c.takerBuyQuote + if (t.buyerIsTaker) q else 0.0)
         }
-        // Keep at most six hours of seconds in memory.
-        while (seconds.size > 21_600) seconds.pollFirstEntry()
+        // Only roll the live buffer when history cannot be paged. Evicting the oldest
+        // Binance second would make the trade-id cursor skip the evicted range.
+        if (venue == Venue.BYBIT && seconds.size > 21_600) seconds.pollFirstEntry()
     }
 
     private suspend fun loadInitial() {
@@ -112,34 +113,43 @@ class SecondFeed(val venue: Venue, override val symbol: String) : ChartFeed {
     }
 
     override fun loadOlder() {
-        if (venue != Venue.BINANCE || olderJob?.isActive == true || _state.value.reachedStart || oldestAggId == Long.MAX_VALUE) return
-        olderJob = scope.launch {
-            _state.update { it.copy(loadingOlder = true) }
+        val before = synchronized(lock) {
+            val st = _state.value
+            if (venue != Venue.BINANCE || !historyLoaded || st.loadingOlder || st.reachedStart || oldestAggId == Long.MAX_VALUE) return
+            _state.update { it.copy(loadingOlder = true, historyError = null) }
+            oldestAggId
+        }
+        scope.launch {
             try {
-                val from = (oldestAggId - 1000).coerceAtLeast(0)
-                val trades = binanceTrades(from).filter { it.t > 0 }
-                synchronized(lock) { trades.forEach { add(it) } }
-                _state.update { it.copy(loadingOlder = false, reachedStart = trades.isEmpty() || from == 0L) }
-                dirty = true
+                val from = (before - 1000).coerceAtLeast(0)
+                val trades = binanceTrades(from, before)
+                synchronized(lock) {
+                    // Walk backward so a split second keeps its original close.
+                    trades.asReversed().forEach { add(it, older = true) }
+                    publish { it.copy(loadingOlder = false, reachedStart = trades.isEmpty() || from == 0L) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingOlder = false, error = e.userMessage()) }
+                _state.update { it.copy(loadingOlder = false, historyError = e.userMessage()) }
             }
         }
     }
 
     /** Binance aggregated trades: the latest 1000, or 1000 from [fromId]. */
-    private suspend fun binanceTrades(fromId: Long?): List<Trade> {
+    private suspend fun binanceTrades(fromId: Long?, before: Long = Long.MAX_VALUE): List<Trade> {
         val url = "https://fapi.binance.com/fapi/v1/aggTrades?symbol=$symbol&limit=1000" + (fromId?.let { "&fromId=$it" } ?: "")
         val a = JSONArray(Http.get(url))
         val out = ArrayList<Trade>(a.length())
+        var oldest = before
         for (i in 0 until a.length()) {
             val o = a.getJSONObject(i)
             val id = o.getLong("a")
-            synchronized(lock) { if (id < oldestAggId) oldestAggId = id }
+            if (id >= before) continue
+            oldest = minOf(oldest, id)
             out += Trade(o.getLong("T"), o.getString("p").toDouble(), o.getString("q").toDouble(), !o.getBoolean("m"))
         }
+        synchronized(lock) { oldestAggId = minOf(oldestAggId, oldest) }
         return out
     }
 
@@ -152,36 +162,34 @@ class SecondFeed(val venue: Venue, override val symbol: String) : ChartFeed {
         }
     }
 
-    private fun build(now: Long): List<Candle> = synchronized(lock) {
-        if (seconds.isEmpty()) return emptyList()
-        val nowSec = Math.floorDiv(now, 1000L) * 1000L
-        val out = ArrayList<Candle>(minOf(seconds.size * 2, 30_000))
-        var prev: Candle? = null
-        for ((t, c) in seconds) {
-            val p = prev
-            // Quiet seconds repeat the previous close; long gaps (an older page) stay gaps.
-            if (p != null && t - p.t in 2_000L..300_000L) {
-                var q = p.t + 1000L
-                while (q < t) { out += Candle(q, p.c, p.c, p.c, p.c, 0.0, 0.0, 0.0); q += 1000L }
+    /** Keep real trade seconds, and bound padding so sparse pages cannot allocate
+     * hundreds of thousands of synthetic bars. Fill from the live edge backwards. Lock held. */
+    private fun build(now: Long): List<Candle> {
+        val out = ArrayList<Candle>(seconds.size)
+        var next = Math.floorDiv(now, 1000L) * 1000L + 1000L
+        var padding = (30_000 - seconds.size).coerceAtLeast(0)
+        for ((t, c) in seconds.descendingMap()) {
+            if (next - t in 2_000L..300_000L) {
+                var q = next - 1000L
+                while (q > t && padding > 0) {
+                    out += Candle(q, c.c, c.c, c.c, c.c, 0.0, 0.0, 0.0)
+                    q -= 1000L
+                    padding--
+                }
             }
             out += c
-            prev = c
+            next = t
         }
-        val p = prev
-        if (p != null && nowSec - p.t in 1_000L..300_000L) {
-            var q = p.t + 1000L
-            while (q <= nowSec) { out += Candle(q, p.c, p.c, p.c, p.c, 0.0, 0.0, 0.0); q += 1000L }
-        }
-        if (out.size > 30_000) out.subList(0, out.size - 30_000).clear()
-        out
+        out.reverse()
+        return out
     }
 
-    private fun publish() {
+    private fun publish(transform: (ProData) -> ProData = { it }) = synchronized(lock) {
         val now = System.currentTimeMillis()
         lastPublishedSecond = now / 1000
         val list = build(now)
         version++
-        _state.update { it.copy(candles = list, version = version, loading = !historyLoaded && list.isEmpty()) }
+        _state.update { transform(it).copy(candles = list, version = version, loading = !historyLoaded && list.isEmpty()) }
     }
 
     companion object {

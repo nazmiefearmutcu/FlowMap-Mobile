@@ -12,14 +12,16 @@ import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks price alerts while FlowMap is in the background. Android runs periodic work at most every
- * 15 minutes; while the app is open, alerts are checked every 10 seconds instead.
+ * Safety net for price alerts: every 15 minutes (Android's shortest period) it checks them and
+ * restarts [PriceWatchService] if the phone stopped it. One-minute highs and lows since the last
+ * check are tested too, so even then a touched level is reported.
  */
 class AlertWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         AppGraph.init(applicationContext)
         if (AppGraph.alerts.items.value.none { it.enabled }) return Result.success()
-        AppGraph.checkAlerts(maxAgeMs = 0)
+        AlertEngine.check()
+        PriceWatchService.sync(applicationContext)
         return Result.success()
     }
 

@@ -1,6 +1,8 @@
 package com.nazmiefearmutcu.flowmap.mobile.ui.screens.home
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
+import com.nazmiefearmutcu.flowmap.mobile.data.Discovery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
@@ -84,230 +86,161 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 
-private val majors = listOf("BTCUSDT", "ETHUSDT", "SOLUSDT")
+private data class Row(val symbol: String, val title: String, val last: Double, val changePct: Double, val volume: Double)
+private fun Ticker.row() = Row(symbol, base, last, changePct, quoteVolume)
+private fun StockRow.row() = Row(symbol, ticker, last, changePct, dollarVolume.takeIf(Double::isFinite) ?: 0.0)
 
-/** A row of the overview lists, from a perpetual or a stock. */
-private data class Row(val symbol: String, val title: String, val subtitle: String, val last: Double, val changePct: Double)
-
-private fun Ticker.row() = Row(symbol, base, tr("Vol ${Fmt.usd(quoteVolume)}", "Hacim ${Fmt.usd(quoteVolume)}"), last, changePct)
-private fun StockRow.row() = Row(symbol, ticker, name, last, changePct)
-
-/**
- * Market pulse for the market chosen on Home: Fear & Greed, breadth, indices or majors, the
- * user's favourites, liquidations and movers. Prices update live (perpetuals every second from
- * the venue's stream, US stocks every 15–30 s). Sections can be reordered and hidden.
- */
 @Composable
 fun OverviewScreen(onOpenChart: (String) -> Unit) {
     val s = AppGraph.settings
     val market by s.market.collectAsState()
     val layout by s.overview.collectAsState()
+    val prefs by s.personal.interests.collectAsState()
+    val history by s.personal.recent.collectAsState()
+    val watch by s.watchlist.collectAsState()
+    val lists by s.watchlists.collectAsState()
+    val recent = if (prefs.history) history else emptyList()
+    val venue by s.venue.collectAsState()
     var customize by remember { mutableStateOf(false) }
-    if (market == Market.CRYPTO) CryptoOverview(layout, onOpenChart) { customize = true } else StockOverview(market, layout, onOpenChart) { customize = true }
-    if (customize) CustomizeSheet(layout, s::setOverview) { customize = false }
-}
-
-/** Favourites (the default watchlist), split into perpetual symbols and stock tickers. */
-@Composable
-private fun favourites(): List<String> {
-    val lists by AppGraph.settings.watchlists.collectAsState()
-    return lists.firstOrNull()?.symbols.orEmpty()
-}
-
-/** Quotes for the favourite stocks, refreshed every 20 s while shown. */
-@Composable
-private fun stockQuotes(symbols: List<String>): Map<String, StockQuote> {
-    var quotes by remember { mutableStateOf<Map<String, StockQuote>>(emptyMap()) }
-    val stocks = symbols.filter { isStock(it) }
-    LaunchedEffect(stocks) {
-        if (stocks.isEmpty()) return@LaunchedEffect
-        while (true) {
-            AppGraph.awaitForeground()
-            val fresh = coroutineScope {
-                stocks.map { sym -> async { try { sym to YahooStocks.chart(stockTicker(sym), Interval.M5, null, null, range = "1d", prePost = true).first } catch (_: Exception) { null } } }.mapNotNull { it.await() }
-            }
-            quotes = quotes + fresh
-            delay(20_000)
-        }
-    }
-    return quotes
-}
-
-@Composable
-private fun CryptoOverview(layout: List<OverviewItem>, onOpenChart: (String) -> Unit, onCustomize: () -> Unit) {
-    val venuePref by AppGraph.settings.venue.collectAsState()
     val hub = AppGraph.tickerHub
-    DisposableEffect(venuePref) { hub.acquire(venuePref); onDispose { hub.release() } }
     val live by hub.state.collectAsState()
-    var fng by remember { mutableStateOf<List<FearGreed>>(emptyList()) }
-    var sparks by remember { mutableStateOf<Map<String, List<Candle>>>(emptyMap()) }
-    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
     val liq by AppGraph.liquidations.state.collectAsState()
-    LaunchedEffect(Unit) { try { fng = FearGreedRepository.history(60) } catch (_: Exception) { } }
-    LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
-    LaunchedEffect(venuePref) {
-        val now = System.currentTimeMillis()
-        sparks = coroutineScope {
-            majors.map { s -> async { s to try { AppGraph.withVenue(venuePref) { it.candles(s, Interval.H1, now - 48 * 3_600_000L, now) }.second } catch (_: Exception) { emptyList() } } }
-                .associate { it.await() }
-        }
+    var stocks by remember(market) { mutableStateOf(emptyList<StockRow>()) }
+    var indices by remember(market) { mutableStateOf(emptyList<IndexQuote>()) }
+    var fng by remember(market) { mutableStateOf(emptyList<FearGreed>()) }
+    var error by remember(market) { mutableStateOf<String?>(null) }
+    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
+    DisposableEffect(market, venue) {
+        if (!market.isStock) hub.acquire(venue)
+        onDispose { if (!market.isStock) hub.release() }
     }
-    val favs = favourites()
-    val quotes = stockQuotes(favs)
-    val tickers = live.list
-    // Coins only: stock perpetuals belong to the US markets.
-    val coins = tickers.filter { nonCoin?.get(it.symbol) == null }
-    val liquid = coins.filter { it.quoteVolume > 5_000_000 }
-    val up = liquid.count { it.changePct > 0 }
-
-    OverviewList(layout, onCustomize, live.live) { section ->
-        when (section) {
-            OverviewSection.SENTIMENT -> item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(Modifier.weight(1f)) { FearGreedCard(fng, tr("Crypto · alternative.me", "Kripto · alternative.me")) }
-                    Card(Modifier.weight(1f)) {
-                        Breadth(up, liquid.size - up, tr("coins up in 24 h", "coin 24 saatte yükselişte"), tr("24 h volume", "24 sa hacim"), Fmt.usd(coins.sumOf { it.quoteVolume }))
-                    }
-                }
-            }
-            OverviewSection.INDICES -> item {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    majors.forEach { sym ->
-                        val t = live.bySymbol[sym]
-                        BigRow(sym.removeSuffix("USDT"), t?.last ?: Double.NaN, t?.changePct ?: 0.0, sparks[sym].orEmpty().map { it.c } + listOfNotNull(t?.last)) { onOpenChart(sym) }
-                    }
-                }
-            }
-            OverviewSection.FAVORITES -> item {
-                val rows = favs.mapNotNull { f ->
-                    if (isStock(f)) quotes[f]?.let { q -> Row(f, stockTicker(f), q.name, q.latest, q.changePct) }
-                    else live.bySymbol[f]?.row()
-                }
-                SectionTitle(tr("Favourites", "Favoriler"))
-                if (favs.isEmpty()) Text(tr("Star a symbol in Markets or on a chart to see it here.", "Burada görmek için Piyasalar'da ya da grafikte bir sembolü yıldızla."), color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                else MoverList(rows, onOpenChart)
-            }
-            OverviewSection.LIQUIDATIONS -> item {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Column {
-                        Text(tr("Liquidations since ${Fmt.timeMin(liq.since)} · Binance, Bybit", "${Fmt.timeMin(liq.since)} itibarıyla likidasyonlar · Binance, Bybit"), color = Fm.textDim, fontSize = 12.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Row {
-                            LabeledValue(tr("Total", "Toplam"), Fmt.usd(liq.totals.totalUsd), Modifier.weight(1f))
-                            LabeledValue(tr("Longs", "Long'lar"), Fmt.usd(liq.totals.longUsd), Modifier.weight(1f), Fm.sell)
-                            LabeledValue(tr("Shorts", "Short'lar"), Fmt.usd(liq.totals.shortUsd), Modifier.weight(1f), Fm.buy)
-                        }
-                    }
-                }
-            }
-            OverviewSection.GAINERS -> item {
-                SectionTitle(tr("Top gainers · 24 h", "En çok yükselenler · 24 sa"))
-                MoverList(liquid.sortedByDescending { it.changePct }.take(5).map { it.row() }, onOpenChart)
-            }
-            OverviewSection.LOSERS -> item {
-                SectionTitle(tr("Top losers · 24 h", "En çok düşenler · 24 sa"))
-                MoverList(liquid.sortedBy { it.changePct }.take(5).map { it.row() }, onOpenChart)
-            }
-            OverviewSection.ACTIVE -> item {
-                SectionTitle(tr("Most traded · 24 h", "En çok işlem görenler · 24 sa"))
-                MoverList(coins.sortedByDescending { it.quoteVolume }.take(5).map { it.row() }, onOpenChart)
-            }
-        }
-    }
-}
-
-@Composable
-private fun StockOverview(market: Market, layout: List<OverviewItem>, onOpenChart: (String) -> Unit, onCustomize: () -> Unit) {
-    var rows by remember(market) { mutableStateOf<List<StockRow>>(emptyList()) }
-    var indices by remember(market) { mutableStateOf<List<IndexQuote>>(emptyList()) }
-    var fng by remember { mutableStateOf<List<FearGreed>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var updated by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) { try { fng = StockFearGreed.history() } catch (_: Exception) { } }
     LaunchedEffect(market) {
-        while (true) {
+        if (!market.isStock) nonCoin = AppGraph.nonCoinPerps()
+        while (market.isStock) {
             AppGraph.awaitForeground()
-            try { rows = NasdaqScreener.load(market); error = null; updated = System.currentTimeMillis() } catch (e: Exception) { error = e.userMessage() }
+            try { stocks = NasdaqScreener.load(market); error = null } catch (e: Exception) { error = e.userMessage() }
             delay(30_000)
         }
     }
     LaunchedEffect(market) {
-        while (true) {
+        while (market.isStock) {
             AppGraph.awaitForeground()
-            UsIndices.load(market).takeIf { it.isNotEmpty() }?.let { indices = it }
-            delay(15_000)
+            indices = UsIndices.load(market)
+            delay(60_000)
         }
     }
-    val favs = favourites()
-    val quotes = stockQuotes(favs)
-    val hub = AppGraph.tickerHub
-    val venuePref by AppGraph.settings.venue.collectAsState()
-    DisposableEffect(venuePref) { hub.acquire(venuePref); onDispose { hub.release() } }
-    val live by hub.state.collectAsState()
-    val liq by AppGraph.liquidations.state.collectAsState()
-    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
-    LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
-    // Movers among real companies: at least $1 and $5 M traded today, so penny stocks do not fill the lists.
-    val liquid = rows.filter { it.last >= 1.0 && it.dollarVolume >= 5_000_000 && !it.changePct.isNaN() }
-    val up = rows.count { it.changePct > 0 }
-    val down = rows.count { it.changePct < 0 }
-
-    OverviewList(layout, onCustomize, rows.isNotEmpty(), header = {
-        error?.let { ErrorBanner(it, modifier = Modifier.padding(12.dp)) }
-        if (updated > 0) Text(tr("${rows.size} ${market.label} stocks · Nasdaq.com · ${Fmt.timeMin(updated)}", "${rows.size} ${market.label} hissesi · Nasdaq.com · ${Fmt.timeMin(updated)}"), color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
-    }) { section ->
-        when (section) {
-            OverviewSection.SENTIMENT -> item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(Modifier.weight(1f)) { FearGreedCard(fng, tr("US stocks · CNN", "ABD hisseleri · CNN")) }
-                    Card(Modifier.weight(1f)) {
-                        Breadth(up, down, tr("stocks up today", "hisse bugün yükselişte"), tr("Traded today", "Bugünkü işlem"), Fmt.usd(rows.sumOf { it.dollarVolume.takeIf { v -> !v.isNaN() } ?: 0.0 }))
+    LaunchedEffect(market) {
+        while (market.us || !market.isStock) {
+            AppGraph.awaitForeground()
+            runCatching { if (market.us) StockFearGreed.history() else FearGreedRepository.history(60) }.onSuccess { fng = it }
+            delay(600_000)
+        }
+    }
+    val ranked = remember(market, stocks, if (market.isStock) null else live.list, nonCoin, prefs, recent, watch) {
+        if (market.isStock) Discovery.stocks(stocks, prefs, recent, watch).map { it.row() }
+        else Discovery.crypto(live.list.filter { nonCoin?.get(it.symbol) == null }, prefs.crypto, recent, watch).map { it.row() }
+    }
+    val bySymbol = remember(ranked) { ranked.associateBy { it.symbol } }
+    val favs = Discovery.inMarket(lists.firstOrNull()?.symbols.orEmpty(), bySymbol)
+    val viewed = Discovery.inMarket(recent, bySymbol)
+    val topics = if (market.isStock && prefs.includes(market)) prefs.topics else emptySet()
+    val focused = remember(stocks, topics) { if (topics.isEmpty()) emptySet() else stocks.filter { prefs.matches(it) }.map { it.symbol }.toSet() }
+    val candidates = if (focused.isNotEmpty()) ranked.filter { it.symbol in focused } else ranked
+    val movers = candidates.filter { it.changePct.isFinite() && it.volume > 0 && (market.isStock || it.volume > 5_000_000) }
+    val sections = layout.filter { it.shown }.map { it.section }
+    val tabs = sections.filter { it !in setOf(OverviewSection.SENTIMENT, OverviewSection.INDICES, OverviewSection.LIQUIDATIONS) &&
+        (it != OverviewSection.RECENT || prefs.history) }
+    var requested by remember(market) { mutableStateOf<OverviewSection?>(null) }
+    val tab = requested?.takeIf { it in tabs } ?: tabs.firstOrNull()
+    val shown = when (tab) {
+        OverviewSection.FAVORITES -> favs
+        OverviewSection.RECENT -> viewed
+        OverviewSection.PERSONAL -> candidates.filter { it.symbol !in recent && it.symbol !in watch }.take(6)
+        OverviewSection.GAINERS -> movers.filter { it.changePct > 0 }.sortedByDescending { it.changePct }.take(6)
+        OverviewSection.LOSERS -> movers.filter { it.changePct < 0 }.sortedBy { it.changePct }.take(6)
+        OverviewSection.ACTIVE -> candidates.sortedByDescending { it.volume }.take(6)
+        else -> emptyList()
+    }
+    val up = ranked.count { it.changePct > 0 }
+    val down = ranked.count { it.changePct < 0 }
+    val currency = if (market.isStock) stocks.firstOrNull()?.currency.orEmpty() else "USDT"
+    val value = if (market.isStock && stocks.any { it.currency != currency }) "—" else Fmt.compact(ranked.sumOf { it.volume }) + " " + currency
+    val applicable = layout.filter { if (market.isStock) it.section != OverviewSection.LIQUIDATIONS else it.section != OverviewSection.INDICES }
+    val activeLayout = applicable.filter { it.section !in tabs || it.section == tabs.firstOrNull() }
+    androidx.compose.runtime.key(market) {
+        OverviewList(activeLayout, { customize = true }, if (market.isStock) stocks.isNotEmpty() else live.live, header = {
+            error?.let { ErrorBanner(it, modifier = Modifier.padding(12.dp)) }
+        }) { section ->
+            when (section) {
+                OverviewSection.SENTIMENT -> item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!market.isStock || market.us) Card(Modifier.weight(1f)) {
+                            FearGreedCard(fng, if (market.us) tr("US stocks · CNN", "ABD hisseleri · CNN") else tr("Crypto · Alternative.me", "Kripto · Alternative.me"))
+                        }
+                        Card(Modifier.weight(1f)) {
+                            if (ranked.isEmpty()) Text(if (error == null) tr("Loading…", "Yükleniyor…") else "—", color = Fm.textDim)
+                            else Breadth(up, down, if (market.isStock) tr("stocks up · ${market.label}", "hisse yükselişte · ${market.label}") else tr("coins up in 24 h", "coin 24 saatte yükselişte"),
+                                if (market.isStock) tr("Session volume", "Seans hacmi") else tr("24 h volume", "24 sa hacim"), value)
+                        }
                     }
                 }
-            }
-            OverviewSection.INDICES -> item {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (indices.isEmpty()) Text(tr("Loading indices…", "Endeksler yükleniyor…"), color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(4.dp))
-                    indices.forEach { ix -> BigRow(ix.name, ix.quote.price, ix.quote.changePct, ix.line.map { it.c }, null) }
+                OverviewSection.INDICES -> if (market.isStock) items(indices.size) { idx ->
+                    val ix = indices[idx]
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { BigRow(ix.name, ix.quote.price, ix.quote.changePct, ix.line.map { it.c }, null) }
                 }
-            }
-            OverviewSection.FAVORITES -> item {
-                val list = favs.mapNotNull { f ->
-                    if (isStock(f)) quotes[f]?.let { q -> Row(f, stockTicker(f), q.name, q.latest, q.changePct) } else live.bySymbol[f]?.row()
+                OverviewSection.LIQUIDATIONS -> if (!market.isStock) item {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Column {
+                            Text(tr("Liquidations since ${Fmt.timeMin(liq.since)} · Binance, Bybit", "${Fmt.timeMin(liq.since)} itibarıyla likidasyonlar · Binance, Bybit"), color = Fm.textDim, fontSize = 12.sp)
+                            Row {
+                                LabeledValue(tr("Total", "Toplam"), Fmt.usd(liq.totals.totalUsd), Modifier.weight(1f))
+                                LabeledValue("Long", Fmt.usd(liq.totals.longUsd), Modifier.weight(1f), Fm.sell)
+                                LabeledValue("Short", Fmt.usd(liq.totals.shortUsd), Modifier.weight(1f), Fm.buy)
+                            }
+                        }
+                    }
                 }
-                SectionTitle(tr("Favourites", "Favoriler"))
-                if (favs.isEmpty()) Text(tr("Star a symbol in Markets or on a chart to see it here.", "Burada görmek için Piyasalar'da ya da grafikte bir sembolü yıldızla."), color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                else MoverList(list, onOpenChart)
-            }
-            OverviewSection.LIQUIDATIONS -> item {
-                val nc = nonCoin.orEmpty()
-                val eq = liq.bySymbol.filter { nc[it.first] == "EQUITY" }
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Column {
-                        Text(tr("Stock perpetual liquidations since ${Fmt.timeMin(liq.since)}", "${Fmt.timeMin(liq.since)} itibarıyla hisse vadeli likidasyonları"), color = Fm.textDim, fontSize = 12.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Row {
-                            LabeledValue(tr("Total", "Toplam"), Fmt.usd(eq.sumOf { it.second.totalUsd }), Modifier.weight(1f))
-                            LabeledValue(tr("Longs", "Long'lar"), Fmt.usd(eq.sumOf { it.second.longUsd }), Modifier.weight(1f), Fm.sell)
-                            LabeledValue(tr("Shorts", "Short'lar"), Fmt.usd(eq.sumOf { it.second.shortUsd }), Modifier.weight(1f), Fm.buy)
+                else -> if (section == tabs.firstOrNull()) {
+                    item {
+                        com.nazmiefearmutcu.flowmap.mobile.ui.components.TopTabs(tabs.map { it.label }, tabs.indexOf(tab), { requested = tabs[it] }, Modifier.padding(vertical = 6.dp))
+                        if (tab == OverviewSection.PERSONAL) {
+                            val basis = when {
+                                topics.isNotEmpty() && focused.isEmpty() && ranked.isNotEmpty() -> tr("No theme matches. Showing the wider market.", "Tema eşleşmedi. Piyasanın geneli gösteriliyor.")
+                                topics.isNotEmpty() -> topics.joinToString(" · ") { it.label }
+                                !market.isStock -> prefs.crypto.label
+                                else -> market.label
+                            }
+                            val reason = if (viewed.isNotEmpty()) tr("Based on your views", "Baktıklarına göre") else if (favs.isNotEmpty()) tr("Based on favourites", "Favorilerine göre") else tr("Discover", "Keşfet")
+                            Text("$reason · $basis", color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        }
+                        if (shown.isEmpty() && ranked.isNotEmpty()) Text(when (tab) {
+                            OverviewSection.FAVORITES -> tr("Star a symbol in this market to see it here.", "Bu piyasadan bir sembolü yıldızlayarak favorilerine ekle.")
+                            OverviewSection.RECENT -> tr("Symbols you open here will appear here.", "Bu piyasada açtığın semboller burada görünecek.")
+                            else -> tr("No other symbols match.", "Eşleşen başka sembol yok.")
+                        }, color = Fm.textDim, modifier = Modifier.padding(16.dp))
+                    }
+                    items(shown.size, key = { shown[it].symbol }) { idx ->
+                        val r = shown[idx]
+                        var line by remember(r.symbol, venue) { mutableStateOf(emptyList<Double>()) }
+                        LaunchedEffect(r.symbol, venue) {
+                            val now = System.currentTimeMillis()
+                            line = runCatching {
+                                val cs = if (market.isStock) YahooStocks.chart(stockTicker(r.symbol), Interval.M5, null, null, range = "1d").second
+                                else AppGraph.withVenue(venue) { it.candles(r.symbol, Interval.H1, now - 48 * Interval.H1.ms, now) }.second
+                                cs.map { it.c }
+                            }.getOrDefault(emptyList())
+                        }
+                        Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            BigRow(r.title, r.last, r.changePct, if (line.isEmpty()) line else line + r.last) { onOpenChart(r.symbol) }
                         }
                     }
                 }
             }
-            OverviewSection.GAINERS -> item {
-                SectionTitle(tr("Top gainers · today", "En çok yükselenler · bugün"))
-                MoverList(liquid.sortedByDescending { it.changePct }.take(6).map { it.row() }, onOpenChart)
-            }
-            OverviewSection.LOSERS -> item {
-                SectionTitle(tr("Top losers · today", "En çok düşenler · bugün"))
-                MoverList(liquid.sortedBy { it.changePct }.take(6).map { it.row() }, onOpenChart)
-            }
-            OverviewSection.ACTIVE -> item {
-                SectionTitle(tr("Most traded · today", "En çok işlem görenler · bugün"))
-                MoverList(rows.sortedByDescending { it.dollarVolume.takeIf { v -> !v.isNaN() } ?: 0.0 }.take(6).map { it.row() }, onOpenChart)
-            }
         }
     }
+    if (customize) CustomizeSheet(applicable, { changed ->
+        s.setOverview(changed + layout.filter { old -> changed.none { it.section == old.section } })
+    }) { customize = false }
 }
 
 /** Sections in the user's order, then a "Customize" button. */
@@ -319,14 +252,15 @@ private fun OverviewList(
     header: @Composable () -> Unit = {},
     section: androidx.compose.foundation.lazy.LazyListScope.(OverviewSection) -> Unit,
 ) {
+    val activeMarket by AppGraph.settings.market.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(if (live) Fm.green else Fm.textFaint))
                 Spacer(Modifier.width(6.dp))
-                Text(if (live) tr("Live", "Canlı") else tr("Connecting…", "Bağlanıyor…"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(if (activeMarket.isStock) "${activeMarket.label} · ${activeMarket.provider} · ${tr("May be delayed", "Gecikmeli olabilir")}" else if (live) tr("Live", "Canlı") else tr("Connecting…", "Bağlanıyor…"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = onCustomize) {
-                    Icon(Icons.Default.Tune, null, tint = Fm.cyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Settings, null, tint = Fm.cyan, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(tr("Customize", "Özelleştir"), color = Fm.cyan, fontSize = 13.sp)
                 }
@@ -366,29 +300,10 @@ private fun BigRow(title: String, last: Double, changePct: Double, line: List<Do
 }
 
 @Composable
-private fun MoverList(list: List<Row>, onOpenChart: (String) -> Unit) {
-    Column(Modifier.padding(horizontal = 12.dp)) {
-        if (list.isEmpty()) Text(tr("Loading…", "Yükleniyor…"), color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
-        list.forEach { r ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onOpenChart(r.symbol) }.heightIn(min = 50.dp).padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.title, color = Fm.text, fontWeight = FontWeight.SemiBold)
-                    Text(r.subtitle, color = Fm.textDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(Fmt.price(r.last), color = priceFlash(r.last), style = Fm.num, modifier = Modifier.padding(horizontal = 10.dp))
-                ChangeChip(r.changePct, Modifier.width(84.dp))
-            }
-        }
-    }
-}
-
-@Composable
 private fun FearGreedCard(h: List<FearGreed>, source: String) {
     val cur = h.lastOrNull()
     Column {
+        Text(source, color = Fm.text, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         Text(tr("Fear & Greed", "Korku ve Açgözlülük"), color = Fm.textDim, fontSize = 12.sp)
         Box(Modifier.fillMaxWidth().height(70.dp), contentAlignment = Alignment.BottomCenter) {
             Canvas(Modifier.size(width = 120.dp, height = 64.dp)) {
@@ -407,7 +322,6 @@ private fun FearGreedCard(h: List<FearGreed>, source: String) {
         }
         Text(cur?.label ?: tr("Loading…", "Yükleniyor…"), color = fgColor(cur?.value ?: 50), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         if (h.size > 2) Sparkline(h.map { it.value.toDouble() }, Fm.yellow, Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp), fill = false)
-        Text(source, color = Fm.textFaint, fontSize = 10.sp)
     }
 }
 
@@ -422,7 +336,8 @@ private fun fgColor(v: Int) = when {
 @Composable
 private fun CustomizeSheet(layout: List<OverviewItem>, onChange: (List<OverviewItem>) -> Unit, onDismiss: () -> Unit) {
     FmSheet(onDismiss, tr("Customize overview", "Genel bakışı özelleştir")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp)) {
+            TextButton(onClick = { onDismiss(); AppGraph.settings.editingInterests.value = true }) { Text(tr("Edit interests", "İlgi alanlarını düzenle"), color = Fm.cyan) }
             Text(tr("Choose what the overview shows and in which order.", "Genel bakışta neyin, hangi sırayla görüneceğini seç."), color = Fm.textDim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
             layout.forEachIndexed { i, item ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {

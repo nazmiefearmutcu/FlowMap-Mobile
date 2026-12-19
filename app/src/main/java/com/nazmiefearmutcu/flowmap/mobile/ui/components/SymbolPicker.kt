@@ -75,6 +75,11 @@ fun stocksFirst(query: String, stocks: List<StockListing>, perpByBase: Map<Strin
 fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: Boolean = false) {
     val settings = AppGraph.settings
     val venue by settings.venue.collectAsState()
+    val market by settings.market.collectAsState()
+    val stockMode = stocks && market.isStock
+    val interests by settings.personal.interests.collectAsState()
+    val history by settings.personal.recent.collectAsState()
+    val recent = if (interests.history) history else emptyList()
     val watch by settings.watchlist.collectAsState()
     var query by remember { mutableStateOf("") }
     var tickers by remember { mutableStateOf<List<Ticker>>(emptyList()) }
@@ -82,23 +87,29 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
     var directory by remember { mutableStateOf<List<StockListing>>(emptyList()) }
     var directoryError by remember { mutableStateOf(false) }
     var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
-    LaunchedEffect(venue) {
+    LaunchedEffect(venue, stockMode) {
+        if (stockMode) return@LaunchedEffect
         try {
             tickers = AppGraph.withVenue(venue) { AppGraph.tickers(it.venue) }.second.sortedByDescending { it.quoteVolume }
         } catch (e: Exception) {
             error = tr("Could not load symbols.", "Semboller yüklenemedi.")
         }
     }
-    if (stocks) {
-        LaunchedEffect(Unit) { directory = try { StockDirectory.all() } catch (_: Exception) { directoryError = true; emptyList() } }
-        LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
-    }
+    if (stockMode) {
+        LaunchedEffect(market, interests, recent, watch) {
+            directory = try {
+                val rows = com.nazmiefearmutcu.flowmap.mobile.data.stocks.NasdaqScreener.load(market)
+                com.nazmiefearmutcu.flowmap.mobile.data.Discovery.stocks(rows, interests, recent, watch)
+                    .map { StockListing(it.ticker, it.name, market.label, false) }
+            } catch (_: Exception) { directoryError = true; emptyList() }
+        }
+    } else LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
     val q = query.trim().uppercase()
-    val list = tickers.filter { q.isEmpty() || it.symbol.contains(q) }
-        .sortedWith(compareByDescending<Ticker> { it.symbol in watch }.thenByDescending { it.base == q }.thenByDescending { it.quoteVolume })
+    val list = tickers.filter { !stockMode && (!stocks || nonCoin?.get(it.symbol) == null) && (q.isEmpty() || it.symbol.contains(q)) }
+        .sortedWith(compareByDescending<Ticker> { it.symbol in recent }.thenByDescending { it.symbol in watch }.thenByDescending { it.base == q }.thenByDescending { it.quoteVolume })
     val stockHits = remember(directory, q) { if (stocks && q.isNotEmpty()) StockDirectory.search(directory, q, 8) else emptyList() }
     val watchedStocks = remember(directory, watch, q) {
-        if (stocks && q.isEmpty()) directory.filter { "US:${it.ticker}" in watch } else emptyList()
+        if (stocks && q.isEmpty()) directory.take(16) else emptyList()
     }
     val first = stocksFirst(q, stockHits, list.associate { it.base to it.symbol }, nonCoin)
     // A stock perpetual is listed right under its stock, so "Nvidia" shows NVDA, then NVDAUSDT.
@@ -116,7 +127,7 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
-                placeholder = { Text(if (stocks) tr("Coins or US stocks: BTC, SNDK, Apple", "Coin ya da ABD hissesi: BTC, SNDK, Apple") else tr("Search, e.g. BTC", "Ara, ör. BTC")) },
+                placeholder = { Text(if (stockMode) tr("Search ${market.label}", "${market.label} içinde ara") else tr("Search, e.g. BTC", "Ara, ör. BTC")) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Search),
                 shape = RoundedCornerShape(14.dp),
@@ -124,7 +135,7 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
                 modifier = Modifier.fillMaxWidth(),
             )
             error?.let { ErrorBanner(it, modifier = Modifier.padding(top = 8.dp)) }
-            if (stocks && directoryError && q.isNotEmpty()) Text(tr("US stock list unavailable offline.", "ABD hisse listesi çevrimdışıyken kullanılamıyor."), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            if (stockMode && directoryError) Text(tr("Stock list unavailable.", "Hisse listesi alınamadı."), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(top = 8.dp)) {
                 fun LazyListScope.stockSection(items: List<StockListing>, title: String, withLinked: Boolean) {
                     if (items.isEmpty()) return
@@ -140,9 +151,9 @@ fun SymbolPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit, stocks: B
                     if (stocks && (stockHits.isNotEmpty() || watchedStocks.isNotEmpty())) item(key = "h-perps") { SectionLabel(tr("Perpetual futures · ${venue.short}", "Vadeli işlemler · ${venue.short}")) }
                     items(perps, key = { it.symbol }) { t -> PerpRow(t, t.symbol in watch, nonCoin?.get(t.symbol), { settings.toggleWatch(t.symbol) }) { onPick(t.symbol) } }
                 }
-                if (q.isEmpty()) stockSection(watchedStocks, tr("Watched US stocks", "İzlenen ABD hisseleri"), false)
-                if (first) { stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE"), true); perpSection(perpsRest) }
-                else { perpSection(list); stockSection(stockHits, tr("US stocks · Nasdaq, NYSE", "ABD hisseleri · Nasdaq, NYSE"), false) }
+                if (q.isEmpty()) stockSection(watchedStocks, tr("For you", "Sana özel") + " · " + market.label, false)
+                if (first) { stockSection(stockHits, market.label, true); perpSection(perpsRest) }
+                else { perpSection(list); stockSection(stockHits, market.label, false) }
             }
             Spacer(Modifier.heightIn(min = 24.dp))
         }

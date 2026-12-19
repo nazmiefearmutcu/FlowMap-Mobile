@@ -132,7 +132,9 @@ fun NewsScreen() {
     val ctx = LocalContext.current
     var sortIx by rememberPrefInt("news.sort", NewsSort.IMPORTANT.ordinal)
     var toneIx by rememberPrefInt("news.tone", 0)
-    var catPref by rememberPrefString("news.cats", "")
+    val market by com.nazmiefearmutcu.flowmap.mobile.data.AppGraph.settings.market.collectAsState()
+    val defaults = if (market.isStock) NewsCategory.entries.filter { it != NewsCategory.CRYPTO }.joinToString(",") { it.name } else ""
+    var catPref by rememberPrefString(if (market.isStock) "news.cats.stocks" else "news.cats", defaults)
     val cats = catPref.split(',').mapNotNull { n -> NewsCategory.entries.firstOrNull { it.name == n } }.toSet()
     var sheet by remember { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf<Story?>(null) }
@@ -177,9 +179,9 @@ fun NewsScreen() {
                                 Text(tr("Headline tone", "Başlık tonu"), color = Fm.textDim, fontSize = 12.sp)
                                 Text(tr("$pos positive · $neg negative · ${filtered.size - pos - neg} neutral", "$pos olumlu · $neg olumsuz · ${filtered.size - pos - neg} nötr"), color = Fm.text, fontSize = 14.sp)
                             }
-                            ui.fng?.let {
+                            if (!market.isStock) ui.fng?.let {
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(tr("Fear & Greed", "Korku ve Açgözlülük"), color = Fm.textDim, fontSize = 12.sp)
+                                    Text(tr("Crypto · Alternative.me", "Kripto · Alternative.me"), color = Fm.textDim, fontSize = 12.sp)
                                     Text("${it.value} · ${it.label}", color = Fm.yellow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 }
                             }

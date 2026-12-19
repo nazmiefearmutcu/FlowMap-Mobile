@@ -1,7 +1,9 @@
 package com.nazmiefearmutcu.flowmap.mobile.data
 
 import android.content.Context
-import com.nazmiefearmutcu.flowmap.mobile.data.alerts.AlertNotifier
+import com.nazmiefearmutcu.flowmap.mobile.data.alerts.AlertEngine
+import com.nazmiefearmutcu.flowmap.mobile.data.alerts.PriceWatchService
+import com.nazmiefearmutcu.flowmap.mobile.data.alerts.ReminderStore
 import com.nazmiefearmutcu.flowmap.mobile.data.alerts.AlertStore
 import com.nazmiefearmutcu.flowmap.mobile.data.alerts.AlertWorker
 import com.nazmiefearmutcu.flowmap.mobile.data.exchange.MarketApi
@@ -14,11 +16,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.nazmiefearmutcu.flowmap.mobile.data.exchange.Venues
 import com.nazmiefearmutcu.flowmap.mobile.data.live.LiquidationHub
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,6 +44,7 @@ object AppGraph {
     val pro: ProPrefs by lazy { ProPrefs(settings.prefs) }
     val drawings: DrawingStore by lazy { DrawingStore(settings.prefs) }
     val alerts: AlertStore by lazy { AlertStore(settings.prefs) }
+    val reminders: ReminderStore by lazy { ReminderStore(settings.prefs) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var alertJob: Job? = null
@@ -54,44 +60,23 @@ object AppGraph {
     fun init(context: Context) {
         if (!::app.isInitialized) app = context.applicationContext
         if (!::settings.isInitialized) settings = Settings(context.applicationContext)
-        if (liquidations.archive == null) liquidations.archive = archive
+        if (liquidations.archive == null) { liquidations.archive = archive; followAlerts() }
     }
 
-    /** Checks price alerts every 10 s while the app is visible (a background job covers the rest). */
+    /** Checks price alerts at least every 10 s while the app is visible ([PriceWatchService] covers the rest). */
     private fun runAlertMonitor(visible: Boolean) {
         alertJob?.cancel()
-        if (!visible) {
-            if (alerts.items.value.any { it.enabled }) AlertWorker.schedule(app) else AlertWorker.cancel(app)
-            return
-        }
-        alertJob = scope.launch {
-            while (isActive) {
-                checkAlerts(maxAgeMs = 8_000)
-                delay(10_000)
-            }
-        }
+        if (visible) alertJob = scope.launch { while (isActive) delay(AlertEngine.check().coerceAtMost(10_000L)) }
     }
 
-    /** One evaluation pass over every enabled alert; notifies for those that fire. */
-    suspend fun checkAlerts(maxAgeMs: Long) {
-        val active = alerts.items.value.filter { it.enabled }
-        if (active.isEmpty()) return
-        val map = HashMap<Pair<Venue, String>, Ticker>()
-        val (stocks, perps) = active.partition { com.nazmiefearmutcu.flowmap.mobile.data.stocks.isStock(it.symbol) }
-        for (v in perps.map { it.venue }.distinct()) {
-            try { tickers(v, maxAgeMs).forEach { map[v to it.symbol] = it } } catch (_: Exception) {}
+    /** Keeps the background watch and its 15-minute safety job running exactly while an alert is on. */
+    private fun followAlerts() {
+        scope.launch {
+            combine(alerts.items, settings.instantAlerts) { l, instant -> l.any { it.enabled } to instant }.distinctUntilChanged().collect { (any, _) ->
+                if (any) AlertWorker.schedule(app) else AlertWorker.cancel(app)
+                PriceWatchService.sync(app)
+            }
         }
-        // Stocks: one quote per ticker, presented as a ticker so the same rules apply.
-        for (a in stocks.distinctBy { it.symbol }) {
-            try {
-                val t = com.nazmiefearmutcu.flowmap.mobile.data.stocks.stockTicker(a.symbol)
-                val (q, _) = com.nazmiefearmutcu.flowmap.mobile.data.stocks.YahooStocks.chart(t, Interval.M5, null, null, range = "1d", prePost = true)
-                // Price alerts follow pre-market and after-hours trades too.
-                val tk = Ticker(a.venue, a.symbol, q.latest, q.changePct, q.volume * q.price, q.dayHigh, q.dayLow)
-                stocks.filter { it.symbol == a.symbol }.forEach { map[it.venue to it.symbol] = tk }
-            } catch (_: Exception) {}
-        }
-        for (a in alerts.evaluate(map)) AlertNotifier.notify(app, a, map[a.venue to a.symbol])
     }
 
     /** Suspends while the app is in the background; polling loops call it before each request. */
@@ -103,6 +88,7 @@ object AppGraph {
         _foreground.value = visible
         if (visible) liquidations.start() else liquidations.stop()
         runAlertMonitor(visible)
+        if (visible) { PriceWatchService.sync(app); scope.launch { com.nazmiefearmutcu.flowmap.mobile.data.alerts.Reminders.restore(app) } }
     }
 
     fun markBlocked(v: Venue) {
@@ -111,11 +97,12 @@ object AppGraph {
 
     /**
      * Runs [block] on [preferred]; if that venue blocks the region, retries on the other venue and
-     * remembers the block. Returns the venue that actually answered.
+     * remembers the block. Returns the venue that actually answered. Runs off the main thread, so
+     * parsing a long answer never freezes the screen.
      */
-    suspend fun <T> withVenue(preferred: Venue, block: suspend (MarketApi) -> T): Pair<Venue, T> {
+    suspend fun <T> withVenue(preferred: Venue, block: suspend (MarketApi) -> T): Pair<Venue, T> = withContext(Dispatchers.Default) {
         val first = if (preferred in _blocked.value) preferred.other else preferred
-        return try {
+        try {
             first to block(Venues.api(first))
         } catch (e: HttpError) {
             if (!e.isRegionBlock) throw e

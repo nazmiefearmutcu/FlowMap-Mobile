@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import com.nazmiefearmutcu.flowmap.mobile.ui.pro.FmSheet
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Refresh
@@ -161,13 +163,8 @@ fun LiqMapScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
 @Composable
 private fun HeatmapControls(ui: LiqMapUi, vm: LiqMapViewModel, palette: HeatPalette, scalePct: Int, onScale: (Int) -> Unit) {
     val settings = AppGraph.settings
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Segmented(listOf(tr("Pair", "Parite"), tr("Symbol", "Sembol")), ui.scope.ordinal, { vm.setScope(Scope.entries[it]) }, Modifier.weight(1f))
-        DropdownChip("${ui.range.label} · ${ui.range.interval.label}", TimeRange.entries, { tr("${it.label} · ${it.interval.label} columns", "${it.label} · ${it.interval.label} sütun") }, vm::setRange)
-    }
-    if (ui.scope == Scope.PAIR) {
-        Segmented(LiqSource.entries.map { it.short }, ui.source.ordinal, { vm.setSource(LiqSource.entries[it]) }, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
-    }
+    var showStyle by remember { mutableStateOf(false) }
+    if (showStyle) FmSheet({ showStyle = false }, tr("Liquidation heatmap", "Likidasyon ısı haritası")) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         DropdownChip(palette.label, HeatPalette.entries, { it.label }, settings::setPalette, leading = { PaletteSwatch(palette); Spacer(Modifier.width(8.dp)) })
         Spacer(Modifier.width(12.dp))
@@ -177,6 +174,15 @@ private fun HeatmapControls(ui: LiqMapUi, vm: LiqMapViewModel, palette: HeatPale
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Fm.cyan, inactiveTrackColor = Fm.surfaceTop),
             modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
+    }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Segmented(listOf(tr("Pair", "Parite"), tr("Symbol", "Sembol")), ui.scope.ordinal, { vm.setScope(Scope.entries[it]) }, Modifier.weight(1f))
+        DropdownChip("${ui.range.label} · ${ui.range.interval.label}", TimeRange.entries, { tr("${it.label} · ${it.interval.label} columns", "${it.label} · ${it.interval.label} sütun") }, vm::setRange)
+        IconButton(onClick = { showStyle = true }) { Icon(Icons.Default.Settings, tr("Heatmap settings", "Isı haritası ayarları"), tint = Fm.text) }
+    }
+    if (ui.scope == Scope.PAIR) {
+        Segmented(LiqSource.entries.map { it.short }, ui.source.ordinal, { vm.setSource(LiqSource.entries[it]) }, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
     }
     val f = ui.field
     val note = buildString {

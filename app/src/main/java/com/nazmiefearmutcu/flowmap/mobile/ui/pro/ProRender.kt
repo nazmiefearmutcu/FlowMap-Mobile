@@ -382,6 +382,22 @@ class AxisTick(val x: Long, val label: String)
 fun axisTicks(vp: ChartViewport, bars: Bars, ms: Long, session: Boolean, max: Int = 5): List<AxisTick> {
     if (!session) {
         val span = vp.xSpan.toLong()
+        if (span >= 2 * 365 * 86_400_000L) {
+            // Anchor multi-year ticks to January, not to 365-day offsets from 1970.
+            val cal = java.util.Calendar.getInstance(Fmt.timeZone)
+            cal.timeInMillis = vp.xMin.toLong()
+            val year = cal.get(java.util.Calendar.YEAR)
+            val stride = ceil(span / (365.25 * 86_400_000.0 * max)).toInt().coerceAtLeast(1)
+            cal.clear()
+            cal.set(year, java.util.Calendar.JANUARY, 1)
+            val ticks = ArrayList<AxisTick>()
+            while (cal.timeInMillis <= vp.xMax) {
+                val t = cal.timeInMillis
+                if (t >= vp.xMin) ticks += AxisTick(t, Fmt.format("yyyy", t))
+                cal.add(java.util.Calendar.YEAR, stride)
+            }
+            return ticks
+        }
         return timeTicks(vp, 4).map { AxisTick(it, Fmt.axisTime(it, span)) }
     }
     val r = visibleRange(bars.t, vp, ms, 0)

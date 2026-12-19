@@ -102,6 +102,8 @@ import com.nazmiefearmutcu.flowmap.mobile.data.pro.GridMode
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.IndicatorConfig
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.PriceScale
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.ProSettings
+import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ColorStyle
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.FilterChipRow
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.Segmented
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 import java.util.Locale
@@ -113,7 +115,6 @@ fun ProToolbar(
     s: ProSettings,
     onInterval: (Interval) -> Unit,
     onMore: () -> Unit,
-    onChartType: () -> Unit,
     onIndicators: () -> Unit,
     drawOn: Boolean,
     onDraw: () -> Unit,
@@ -122,20 +123,23 @@ fun ProToolbar(
     onShare: () -> Unit,
     fullscreen: Boolean,
     onFullscreen: () -> Unit,
+    onShowHistory: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         val shown = s.favorites.sortedBy { it.ms }
         shown.forEach { iv -> IntervalChip(iv.label, iv == s.interval) { onInterval(iv) } }
         IntervalChip(if (s.interval !in shown) "${s.interval.label} ▾" else tr("More ▾", "Daha ▾"), s.interval !in shown, onMore)
+        if (onShowHistory != null) IntervalChip(tr("All", "Tümü"), false, onShowHistory)
         Spacer(Modifier.width(6.dp))
-        ToolIcon(Icons.Default.CandlestickChart, tr("Chart type", "Grafik tipi"), false, onChartType)
         ToolIcon(Icons.Default.Functions, tr("Indicators", "Göstergeler"), false, onIndicators)
         ToolIcon(Icons.Default.Draw, tr("Drawing tools", "Çizim araçları"), drawOn, onDraw)
         ToolIcon(Icons.Default.NotificationsNone, tr("Price alert", "Fiyat alarmı"), false, onAlert)
-        ToolIcon(Icons.Default.Settings, tr("Chart settings", "Grafik ayarları"), false, onSettings)
         ToolIcon(Icons.Default.Share, tr("Share chart", "Grafiği paylaş"), false, onShare)
         ToolIcon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, tr("Full screen", "Tam ekran"), fullscreen, onFullscreen)
+        }
+        ToolIcon(Icons.Default.Settings, tr("Chart settings", "Grafik ayarları"), false, onSettings)
     }
 }
 
@@ -345,13 +349,30 @@ fun ChartSettingsSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     stock: Boolean = false,
+    usSession: Boolean = stock,
+    onChartType: () -> Unit,
 ) {
     var picking by remember { mutableStateOf<String?>(null) }
     val app = com.nazmiefearmutcu.flowmap.mobile.data.AppGraph.settings
     val redUp by app.redUp.collectAsState()
+    val colorStyle by app.colorStyle.collectAsState()
+    val customUp by app.customUp.collectAsState()
+    val customDown by app.customDown.collectAsState()
     FmSheet(onDismiss, tr("Chart settings", "Grafik ayarları")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onChartType).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChartTypeGlyph(s.chartType, Modifier.size(28.dp, 20.dp))
+                Text(tr("Chart style", "Grafik ve mum stili"), color = Fm.text, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                Text(s.chartType.label + " ›", color = Fm.cyan)
+            }
             Label(tr("Colours", "Renkler"))
+            Segmented(listOf(tr("Green up", "Yeşil yükseliş"), tr("Red up", "Kırmızı yükseliş")), if (redUp) 1 else 0, { app.setRedUp(it == 1) })
+            FilterChipRow(ColorStyle.entries.map { it.label }, if (customUp == 0 && customDown == 0) setOf(colorStyle.ordinal) else emptySet(), {
+                app.setColorStyle(ColorStyle.entries[it])
+                app.setCustomUp(0)
+                app.setCustomDown(0)
+            })
+            Text(tr("Rising and falling colours apply across the app.", "Yükseliş ve düşüş renkleri uygulamanın tamamında kullanılır."), color = Fm.textDim, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Rising", "Yükseliş"), Fm.up, { picking = "up" })
                 com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch(tr("Falling", "Düşüş"), Fm.down, { picking = "down" })
@@ -371,7 +392,7 @@ fun ChartSettingsSheet(
                 }
             }
             SettingToggle(tr("Invert scale", "Ölçeği ters çevir"), tr("Higher prices lower on screen", "Yüksek fiyatlar ekranda aşağıda"), s.invert) { v -> onChange { it.copy(invert = v) } }
-            if (stock) {
+            if (usSession) {
                 Label(tr("Trading session", "İşlem seansı"))
                 SettingToggle(tr("Show extended hours", "Seans dışını göster"), tr("Pre-market 04:00–09:30 and after hours 16:00–19:00, New York time", "Seans öncesi 04:00–09:30 ve seans sonrası 16:00–19:00, New York saati"), s.extendedHours) { v -> onChange { it.copy(extendedHours = v) } }
                 if (s.extendedHours) SettingToggle(tr("Session bands", "Seans bantları"), tr("Shade pre-market and after hours and mark where the regular session starts and ends", "Seans öncesi ve sonrasını gölgeler, normal seansın başlangıcını ve bitişini işaretler"), s.sessionBands) { v -> onChange { it.copy(sessionBands = v) } }

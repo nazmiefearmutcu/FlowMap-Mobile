@@ -33,6 +33,9 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Settings
+import com.nazmiefearmutcu.flowmap.mobile.ui.pro.FmSheet
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.rememberPrefInt
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -50,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +81,9 @@ import com.nazmiefearmutcu.flowmap.mobile.data.Provenance
 import com.nazmiefearmutcu.flowmap.mobile.data.Ticker
 import com.nazmiefearmutcu.flowmap.mobile.data.live.LiveMarketSession
 import com.nazmiefearmutcu.flowmap.mobile.data.live.LiveState
+import com.nazmiefearmutcu.flowmap.mobile.data.pro.ChartFeed
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.ProData
+import com.nazmiefearmutcu.flowmap.mobile.data.pro.ProFeed
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.ProSettings
 import com.nazmiefearmutcu.flowmap.mobile.data.Interval
 import com.nazmiefearmutcu.flowmap.mobile.data.stocks.MarketState
@@ -215,7 +221,7 @@ fun ChartScreen(fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
             ChartView.SIMPLE -> {
                 val feed by proVm.simple.collectAsState()
                 val period by proVm.simplePeriod.collectAsState()
-                val data = feed?.state?.collectAsState()?.value ?: ProData()
+                val data = key(feed) { feed?.state?.collectAsState()?.value ?: ProData() }
                 SimpleChartView(
                     market.second, data, period, proVm::setSimplePeriod,
                     livePrice = if (stockMode) quote?.latest ?: Double.NaN else st.lastPrice, ticker = if (stockMode) null else ticker, haptics = haptics,
@@ -354,6 +360,20 @@ fun BottomPanel(sess: LiveMarketSession, st: LiveState, t: Ticker?, modifier: Mo
     }
 }
 
+/** Observe the actual window, including time-axis drags and flings without a live tick.
+ * A new left boundary rechecks demand even when the gesture has already ended. */
+@Composable
+private fun WatchHistory(feed: ChartFeed, data: ProData, vp: ChartViewport, timeMap: UsSessionTime? = null) {
+    if (data.loading || data.loadingOlder || data.reachedStart || data.historyError != null || data.error != null) return
+    val first = data.candles.firstOrNull()?.t ?: return
+    LaunchedEffect(feed, vp, first) {
+        val start = timeMap?.toAxis(first) ?: first
+        val preload = feed is ProFeed && feed.interval.ms >= Interval.D1.ms
+        snapshotFlow { preload || vp.needsHistory(start, feed.interval.ms) }
+            .collect { needed -> if (needed) feed.loadOlder() }
+    }
+}
+
 @Composable
 private fun ProView(
     vm: ProChartViewModel,
@@ -373,11 +393,10 @@ private fun ProView(
     val zone by AppGraph.settings.zone.collectAsState()
     val feed by vm.feed.collectAsState()
     val market by vm.market.collectAsState()
-    val data = feed?.state?.collectAsState()?.value ?: ProData()
+    val data = key(feed) { feed?.state?.collectAsState()?.value ?: ProData() }
     val oiFlow = remember(feed) { feed?.oi ?: MutableStateFlow(emptyList()) }
     val oi by oiFlow.collectAsState()
     val compareFeeds by vm.compare.collectAsState()
-    val compare = compareFeeds.mapIndexed { i, f -> key(f) { val d by f.state.collectAsState(); CompareSeries(f.symbol, d.candles, listOf(IndColors.c4, IndColors.c5, IndColors.c2)[i % 3]) } }
     val alerts by AppGraph.alerts.items.collectAsState()
     val draw = remember { DrawController(AppGraph.drawings).also { it.magnet = AppGraph.pro.settings.value.magnet } }
     LaunchedEffect(market.second) { AppGraph.drawings.load(market.second); draw.selected = null }
@@ -385,11 +404,21 @@ private fun ProView(
     val stockMode = isStock(market.second)
     // Stocks offer fewer intervals (no 4h, 3d …): the chart shows the nearest one.
     val interval = if (stockMode) YahooStocks.nearest(s.interval) else s.interval
-    val ext = stockMode && s.extendedHours
-    val timeMap = remember(stockMode, interval, ext) { if (stockMode && interval.ms < Interval.W1.ms) UsSessionTime(interval.ms, ext && interval.ms < Interval.D1.ms) else null }
+    val usSession = stockMode && com.nazmiefearmutcu.flowmap.mobile.data.Market.forTicker(stockTicker(market.second)).us
+    val ext = usSession && s.extendedHours
+    val timeMap = remember(usSession, interval, ext) { if (usSession && interval.ms < Interval.W1.ms) UsSessionTime(interval.ms, ext && interval.ms < Interval.D1.ms) else null }
     val shownSettings = if (stockMode) s.copy(interval = interval, favorites = s.favorites.filter { YahooStocks.code(it) != null }.ifEmpty { listOf(Interval.M5, Interval.H1, Interval.D1) }) else s
-    val vp = remember(market, interval) { ChartViewport() }
-    val cross = remember(market, interval) { ProCrosshair() }
+    val vp = remember(feed, timeMap) { ChartViewport() }
+    val cross = remember(vp) { ProCrosshair() }
+    val foreground by AppGraph.foreground.collectAsState()
+    if (foreground) feed?.let { WatchHistory(it, data, vp, timeMap) }
+    val compare = compareFeeds.mapIndexed { i, f ->
+        key(f) {
+            val d by f.state.collectAsState()
+            if (foreground && f.interval == feed?.interval) WatchHistory(f, d, vp)
+            CompareSeries(f.symbol, d.candles, listOf(IndColors.c4, IndColors.c5, IndColors.c2)[i % 3])
+        }
+    }
     var drawMode by rememberSaveable { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Pair<com.nazmiefearmutcu.flowmap.mobile.data.pro.IndicatorConfig, Boolean>?>(null) }
@@ -411,7 +440,7 @@ private fun ProView(
     Column(modifier) {
         ProToolbar(
             shownSettings, onInterval = { iv -> prefs.update { it.copy(interval = iv) } }, onMore = { sheet = "interval" },
-            onChartType = { sheet = "type" }, onIndicators = { sheet = "ind" },
+            onIndicators = { sheet = "ind" },
             drawOn = drawMode, onDraw = { drawMode = !drawMode; if (!drawMode) draw.pickTool(null) },
             onSettings = { sheet = "settings" }, onAlert = { onAlert(null) },
             onShare = {
@@ -421,18 +450,28 @@ private fun ProView(
                 }
             },
             fullscreen = fullscreen, onFullscreen = { onFullscreen(!fullscreen) },
+            onShowHistory = if (interval.ms >= Interval.D1.ms && data.reachedStart && data.candles.isNotEmpty()) ({
+                val first = data.candles.first().t
+                val last = data.candles.last().t
+                cross.clear()
+                vp.showHistory(timeMap?.toAxis(first) ?: first, (timeMap?.toAxis(last) ?: last) + interval.ms)
+            }) else null,
         )
-        data.error?.let { ErrorBanner(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }
+        data.error?.let { message ->
+            ErrorBanner(message, onRetry = { feed?.let { it.pause(); it.start() } }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        }
+        data.historyError?.let { message ->
+            ErrorBanner(message, onRetry = { feed?.loadOlder() }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        }
         ChartWithPanel("pro", !full, Modifier.weight(1f).fillMaxWidth(), chart = {
             Box(Modifier.fillMaxSize()) {
                 ProChart(
                     symbol = stockTicker(market.second), interval = feed?.interval ?: interval, data = data, settings = shownSettings, marks = marks, compare = compare, oi = oi,
-                    timeMap = timeMap, quoteName = if (stockMode) "USD" else "USDT",
+                    timeMap = timeMap, quoteName = if (stockMode) quote?.currency.orEmpty() else "USDT",
                     liveSession = !stockMode || (if (ext) quote?.state != null && quote.state != MarketState.CLOSED else quote?.state == MarketState.OPEN),
                     countdownCap = (if (ext) quote?.sessionEnd else quote?.regularEnd)?.takeIf { stockMode && it > 0 } ?: Long.MAX_VALUE,
                     extendedAt = timeMap?.takeIf { ext }?.let { tm -> { t: Long -> tm.isExtended(t) } },
                     draw = draw, vp = vp, cross = cross, haptics = haptics,
-                    onLoadOlder = { feed?.loadOlder() },
                     onEditIndicator = { cfg, pane -> editing = cfg to pane },
                     onPriceLongPress = { p -> onAlert(p) },
                     modifier = Modifier.fillMaxSize().drawWithContent {
@@ -465,7 +504,7 @@ private fun ProView(
         ) { sheet = null }
         "settings" -> ChartSettingsSheet(
             s, zone, AppGraph.settings::setZone, prefs::update,
-            onCompare = { comparePicker = true }, onReset = { prefs.reset() }, onDismiss = { sheet = null }, stock = stockMode,
+            onCompare = { comparePicker = true }, onReset = { prefs.reset() }, onDismiss = { sheet = null }, stock = stockMode, usSession = usSession, onChartType = { sheet = "type" },
         )
     }
     editing?.let { (cfg, pane) ->
@@ -536,22 +575,31 @@ private fun HeatmapView(
     val style by settings.style.collectAsState()
     var overlays by rememberSaveable { mutableStateOf(setOf(1, 2)) }
     var mode by rememberSaveable { mutableStateOf(DepthMode.TOTAL) }
-    var threshold by rememberSaveable { mutableStateOf(0.6f) }
+    var heatSettings by remember { mutableStateOf(false) }
+    var thresholdPct by rememberPrefInt("heat.threshold", 60)
+    val threshold = thresholdPct / 100f
     // One viewport per market, shared by the heatmap and the CVD panel so both show the same time.
     val vp = remember(sess) { ChartViewport() }
     Column(modifier) {
         if (!full) {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 val tf by vm.timeframe.collectAsState()
                 DropdownChip(tf.label, LiveChartViewModel.TIMEFRAMES, { tr("${it.label} candles", "${it.label} mumlar") }, vm::setTimeframe)
                 DropdownChip(mode.label, DepthMode.entries, { it.label }, { mode = it })
-                FilterChipRow(overlayNames, overlays, { i -> overlays = if (i in overlays) overlays - i else overlays + i }, scrollable = false)
-                DropdownChip(style.label, ChartStyle.entries, { it.label }, settings::setStyle)
-                DropdownChip(palette.label, HeatPalette.entries, { it.label }, settings::setPalette, leading = { PaletteSwatch(palette); Spacer(Modifier.width(8.dp)) })
-                DropdownChip(tr("Contrast ${(threshold * 100).roundToInt()}%", "Kontrast %${(threshold * 100).roundToInt()}"), listOf(0.25f, 0.4f, 0.6f, 0.8f, 1f), { "${(it * 100).roundToInt()}%" }, { threshold = it })
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { heatSettings = true }) { Icon(Icons.Default.Settings, tr("Heatmap settings", "Isı haritası ayarları"), tint = Fm.text) }
+            }
+            if (heatSettings) FmSheet({ heatSettings = false }, tr("Heatmap settings", "Isı haritası ayarları")) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    FilterChipRow(overlayNames, overlays, { i -> overlays = if (i in overlays) overlays - i else overlays + i })
+                    DropdownChip(style.label, ChartStyle.entries, { it.label }, settings::setStyle)
+                    DropdownChip(palette.label, HeatPalette.entries, { it.label }, settings::setPalette, leading = { PaletteSwatch(palette); Spacer(Modifier.width(8.dp)) })
+                    Text(tr("Liquidity threshold · $thresholdPct%", "Likidite eşiği · %$thresholdPct"), color = Fm.text)
+                    androidx.compose.material3.Slider(value = thresholdPct.toFloat(), onValueChange = { thresholdPct = it.roundToInt() }, valueRange = 5f..100f)
+                }
             }
         }
         st.message?.takeIf { !st.synced && it != "Paused" }?.let { ErrorBanner(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) }

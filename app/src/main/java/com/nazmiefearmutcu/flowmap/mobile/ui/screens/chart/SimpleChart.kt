@@ -84,7 +84,7 @@ fun SimpleChartView(
         // Periods end at the newest bar, so a closed stock market still shows its last session.
         val lastT = cs.lastOrNull()?.t ?: now
         if (stock && period == SimplePeriod.D1) {
-            val ny = java.util.TimeZone.getTimeZone("America/New_York")
+            val ny = java.util.TimeZone.getTimeZone(if (com.nazmiefearmutcu.flowmap.mobile.data.Market.forTicker(symbol).us) "America/New_York" else "UTC")
             fun day(t: Long) = Math.floorDiv(t + ny.getOffset(t), 86_400_000L)
             val last = day(lastT)
             cs.filter { day(it.t) == last }

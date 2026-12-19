@@ -11,6 +11,9 @@ import com.nazmiefearmutcu.flowmap.mobile.data.RatioKind
 import com.nazmiefearmutcu.flowmap.mobile.data.RatioPoint
 import com.nazmiefearmutcu.flowmap.mobile.data.Ticker
 import com.nazmiefearmutcu.flowmap.mobile.data.Venue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -26,6 +29,28 @@ class BybitLinear : MarketApi {
         if (code != 0) throw HttpError(if (code == 10006) 429 else 400, url, o.optString("retMsg"))
         return o.getJSONObject("result")
     }
+
+    // Share pacing across the main chart and comparisons. A rate limit is not a listing boundary.
+    private val historyRequests = Mutex()
+    private var nextHistoryRequest = 0L
+
+    override suspend fun candlesEndingAt(symbol: String, interval: Interval, endMs: Long, limit: Int): List<Candle> =
+        historyRequests.withLock {
+            val url = "$base/v5/market/kline?category=linear&symbol=$symbol&interval=${interval.bybit}&end=$endMs&limit=$limit"
+            fun nowMs() = System.nanoTime() / 1_000_000
+            delay(nextHistoryRequest - nowMs())
+            nextHistoryRequest = nowMs() + 1_100
+            val r = try {
+                result(url)
+            } catch (e: HttpError) {
+                if (e.code != 429) throw e
+                nextHistoryRequest = nowMs() + 5_000
+                delay(5_000)
+                nextHistoryRequest = nowMs() + 1_100
+                result(url)
+            }
+            BybitParse.klines(r.getJSONArray("list")).sortedBy { it.t }
+        }
 
     override suspend fun candles(symbol: String, interval: Interval, startMs: Long, endMs: Long): List<Candle> {
         val out = ArrayList<Candle>()

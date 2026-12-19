@@ -61,6 +61,7 @@ fun NewAlertSheet(venue: Venue, symbol: String, last: Double, changePct: Double,
     var kind by remember { mutableStateOf(if (initialPrice != null && !last.isNaN() && initialPrice < last) AlertKind.BELOW else AlertKind.ABOVE) }
     var text by remember { mutableStateOf((initialPrice ?: last).takeIf { !it.isNaN() }?.let { Fmt.price(it).replace(",", "") } ?: "") }
     var repeat by remember { mutableStateOf(false) }
+    var ring by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     FmSheet(onDismiss, tr("New alert · ${symbol.removePrefix("US:")}", "Yeni alarm · ${symbol.removePrefix("US:")}")) {
@@ -92,7 +93,8 @@ fun NewAlertSheet(venue: Venue, symbol: String, last: Double, changePct: Double,
                 colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Fm.text, unfocusedTextColor = Fm.text, focusedBorderColor = Fm.cyan, unfocusedBorderColor = Fm.outline, focusedLabelColor = Fm.cyan, unfocusedLabelColor = Fm.textDim),
             )
             SettingToggle(tr("Repeat", "Tekrarla"), tr("Alert again each time the price crosses back", "Fiyat her geri dönüp geçtiğinde yeniden uyar"), repeat) { repeat = it }
-            Text(tr("Checked every 10 s while FlowMap is open and about every 15 min in the background (Android's limit).", "FlowMap açıkken 10 saniyede bir, arka planda yaklaşık 15 dakikada bir denetlenir (Android sınırı)."), color = Fm.textFaint, fontSize = 12.sp)
+            SettingToggle(tr("Ring like an alarm", "Alarm gibi çalsın"), tr("Keeps ringing on the alarm volume until you stop it", "Sen durdurana kadar alarm sesiyle çalar"), ring) { ring = it }
+            Text(tr("Watched in the background too: every few seconds when the price is near the level, every minute when it is far. A level touched in between is still reported.", "Arka planda da izlenir: fiyat seviyeye yakınken birkaç saniyede, uzakken dakikada bir. Arada değip dönen seviye de bildirilir."), color = Fm.textFaint, fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text(tr("Cancel", "Vazgeç"), color = Fm.textDim) }
                 TextButton(
@@ -101,7 +103,7 @@ fun NewAlertSheet(venue: Venue, symbol: String, last: Double, changePct: Double,
                         val value = v ?: return@TextButton
                         AppGraph.alerts.add(
                             PriceAlert(
-                                id = System.currentTimeMillis(), venue = venue, symbol = symbol, kind = kind, value = value, repeat = repeat, note = note,
+                                id = System.currentTimeMillis(), venue = venue, symbol = symbol, kind = kind, value = value, repeat = repeat, note = note, ring = ring,
                                 armed = AlertRules.initialArmed(kind, value, last, changePct),
                             ),
                         )

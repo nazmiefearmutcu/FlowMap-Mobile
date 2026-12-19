@@ -49,6 +49,18 @@ enum class ChartZone(private val labelEn: String, val offsetMin: Int?) {
 class Settings(context: Context) {
     internal val prefs: SharedPreferences = context.getSharedPreferences("flowmap", Context.MODE_PRIVATE)
 
+    val personal = Personalization(prefs, java.io.File(context.noBackupFilesDir, "asset-opens"))
+    val editingInterests = MutableStateFlow(false)
+
+    fun applyInterests(i: Interests) {
+        val firstRun = personal.interests.value.markets.isEmpty()
+        if (firstRun) saveLists(_lists.value)
+        personal.save(i)
+        val m = if (!firstRun && i.includes(market.value)) market.value else i.markets.first()
+        if (firstRun || market.value != m) setMarket(m)
+        editingInterests.value = false
+    }
+
     private fun <T> state(initial: T) = MutableStateFlow(initial)
     private inline fun <reified E : Enum<E>> enumPref(key: String, default: E): E =
         enumValues<E>().getOrElse(prefs.getInt(key, default.ordinal)) { default }
@@ -76,7 +88,9 @@ class Settings(context: Context) {
 
     private val _lists = state(WatchLists.decode(prefs.getString("watchlists_v1", null)) ?: listOf(
         // First run of this version: the old single watchlist becomes the default list.
-        WatchList(null, prefs.getStringSet("watchlist", setOf("BTCUSDT", "ETHUSDT", "SOLUSDT"))!!.toList().sorted()),
+        WatchList(null, prefs.getStringSet("watchlist",
+            if (prefs.getBoolean("disclaimer_v1", false) && personal.interests.value.markets.isEmpty())
+                setOf("BTCUSDT", "ETHUSDT", "SOLUSDT") else emptySet())!!.toList().sorted()),
     ))
     /** Named watchlists in the user's order; the first is the default ("Favorites"). */
     val watchlists: StateFlow<List<WatchList>> = _lists.asStateFlow()
@@ -127,6 +141,10 @@ class Settings(context: Context) {
     private val _customDown = state(prefs.getInt("down_custom", 0))
     val customDown: StateFlow<Int> = _customDown.asStateFlow()
 
+    private val _instantAlerts = state(prefs.getBoolean("instant_alerts", true))
+    /** Watch alerts in the background within seconds (uses some battery) instead of every 15 minutes. */
+    val instantAlerts: StateFlow<Boolean> = _instantAlerts.asStateFlow()
+
     private val _market = state(enumPref("market", Market.CRYPTO))
     /** The market Home and Markets are about. */
     val market: StateFlow<Market> = _market.asStateFlow()
@@ -153,7 +171,18 @@ class Settings(context: Context) {
     fun setCustomAccent(argb: Int) { _customAccent.value = argb; prefs.edit().putInt("accent_custom", argb).apply() }
     fun setCustomUp(argb: Int) { _customUp.value = argb; prefs.edit().putInt("up_custom", argb).apply() }
     fun setCustomDown(argb: Int) { _customDown.value = argb; prefs.edit().putInt("down_custom", argb).apply() }
-    fun setMarket(m: Market) { _market.value = m; prefs.edit().putInt("market", m.ordinal).apply() }
+    fun setInstantAlerts(b: Boolean) { _instantAlerts.value = b; prefs.edit().putBoolean("instant_alerts", b).apply() }
+    fun setMarket(m: Market) {
+        _market.value = m
+        prefs.edit().putInt("market", m.ordinal).apply()
+        if (!m.isStock) setStock(null)
+        else {
+            val last = if (m.region.isNotEmpty() && personal.interests.value.history) personal.recent.value.firstOrNull {
+                it.startsWith("US:") && Market.forTicker(it.removePrefix("US:")) == (if (m.us) Market.US else m)
+            }?.removePrefix("US:") else null
+            setStock(last ?: m.sample.ifEmpty { when (m) { Market.NYSE -> "JPM"; Market.AMEX -> "UUUU"; else -> "NVDA" } } + m.suffix)
+        }
+    }
     fun setOverview(l: List<OverviewItem>) { _overview.value = l; prefs.edit().putString("overview_v1", OverviewLayout.encode(l)).apply() }
 
     /** Small UI choices (open tab, sort, filter) that are kept across navigation and launches. */
@@ -169,6 +198,7 @@ class Settings(context: Context) {
     fun commitThreshold() { prefs.edit().putFloat("threshold", _threshold.value).apply() }
     fun setStyle(s: ChartStyle) { _style.value = s; prefs.edit().putInt("style", s.ordinal).apply() }
     fun setSymbol(s: String) {
+        personal.record(s)
         if (s.startsWith("US:")) return setStock(s.removePrefix("US:"))
         _symbol.value = s
         _stock.value = null

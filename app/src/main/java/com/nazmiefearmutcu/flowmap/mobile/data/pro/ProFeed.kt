@@ -33,6 +33,7 @@ data class ProData(
     /** True once a request before the first candle came back empty: the listing date is reached. */
     val reachedStart: Boolean = false,
     val error: String? = null,
+    val historyError: String? = null,
     val live: Boolean = false,
     val version: Long = 0L,
 )
@@ -74,7 +75,6 @@ class ProFeed(val venue: Venue, override val symbol: String, override val interv
     private var oiJob: Job? = null
 
     private var job: Job? = null
-    private var olderJob: Job? = null
     @Volatile private var dirty = false
     private var version = 0L
     private var streamWasDown = false
@@ -113,14 +113,19 @@ class ProFeed(val venue: Venue, override val symbol: String, override val interv
         return aggregate(base, interval)
     }
 
+    private suspend fun page(end: Long): List<Candle> {
+        val rows = api.candlesEndingAt(symbol, streamInterval, end, PAGE)
+        return historyPage(rows, end, interval, native)
+    }
+
     private suspend fun loadInitial() {
         try {
-            val now = System.currentTimeMillis()
-            val list = fetch(now - PAGE * interval.ms, now)
-            synchronized(lock) { candles = merge(candles, list) }
-            historyLoaded = true
-            _state.update { it.copy(loading = false, error = null) }
-            publish()
+            val list = page(System.currentTimeMillis())
+            synchronized(lock) {
+                candles = merge(candles, list)
+                historyLoaded = true
+                publish { it.copy(loading = false, error = null) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -144,21 +149,27 @@ class ProFeed(val venue: Venue, override val symbol: String, override val interv
 
     /** Loads the page of candles before the first one held. Safe to call repeatedly. */
     override fun loadOlder() {
-        val st = _state.value
-        if (st.loading || st.loadingOlder || st.reachedStart || olderJob?.isActive == true) return
-        val first = synchronized(lock) { candles.firstOrNull()?.t } ?: return
-        _state.update { it.copy(loadingOlder = true) }
-        olderJob = scope.launch {
+        val first = synchronized(lock) {
+            val st = _state.value
+            if (!historyLoaded || st.loadingOlder || st.reachedStart) return
+            val t = candles.firstOrNull()?.t ?: return
+            _state.update { it.copy(loadingOlder = true, historyError = null) }
+            t
+        }
+        scope.launch {
             try {
-                val list = fetch(first - PAGE * interval.ms, first - 1).filter { it.t < first }
-                synchronized(lock) { candles = merge(candles, list) }
-                _state.update { it.copy(loadingOlder = false, reachedStart = list.isEmpty()) }
-                publish()
-                if (_oi.value.isNotEmpty()) ensureOi(force = true)
+                val older = page(first - 1)
+                synchronized(lock) {
+                    // A concurrent refresh may have filled part of the gap. Never replace live bars.
+                    val boundary = candles.first().t
+                    candles.addAll(0, older.takeWhile { it.t < boundary })
+                    publish { it.copy(loadingOlder = false, reachedStart = older.isEmpty()) }
+                }
+                if (older.isNotEmpty() && _oi.value.isNotEmpty() && first > System.currentTimeMillis() - 2000 * api.statInterval(interval).ms) ensureOi(force = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingOlder = false, error = tr("Older candles unavailable: ${e.userMessage()}", "Eski mumlar alınamadı: ${e.userMessage()}")) }
+                _state.update { it.copy(loadingOlder = false, historyError = tr("Older candles unavailable: ${e.userMessage()}", "Eski mumlar alınamadı: ${e.userMessage()}")) }
             }
         }
     }
@@ -226,18 +237,28 @@ class ProFeed(val venue: Venue, override val symbol: String, override val interv
         }
     }
 
-    private fun publish() {
+    private fun publish(transform: (ProData) -> ProData = { it }) {
         synchronized(lock) {
             version++
             val snapshot = ArrayList(candles)
             val v = version
-            _state.update { it.copy(candles = snapshot, version = v) }
+            _state.update { transform(it).copy(candles = snapshot, version = v) }
         }
     }
 
     companion object {
         /** Candles per request; roughly one screen of history at default zoom, times ten. */
         const val PAGE = 1000
+
+        /** The cursor is an inclusive end time, never a guessed duration or a calendar year. */
+        internal fun historyPage(rows: List<Candle>, end: Long, target: Interval, native: Boolean): List<Candle> {
+            val page = rows.filter { it.t <= end }.distinctBy { it.t }.sortedBy { it.t }
+            if (native || page.isEmpty()) return page
+            val folded = aggregate(page, target)
+            // A page can start halfway through a Bybit 8h/3d bar. Request that whole bar
+            // on the next page. Keep a lone partial bar at the actual listing.
+            return if (folded.size > 1 && folded.first().t < page.first().t) folded.drop(1) else folded
+        }
 
         /** Combines two candle lists by open time; [fresh] wins on conflicts. */
         fun merge(old: List<Candle>, fresh: List<Candle>): ArrayList<Candle> {

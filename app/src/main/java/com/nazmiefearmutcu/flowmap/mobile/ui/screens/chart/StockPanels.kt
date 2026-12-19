@@ -57,7 +57,7 @@ fun StockHeader(ticker: String, q: StockQuote?, error: String?, watched: Boolean
             }
             Column(Modifier.weight(1f)) {
                 Text(q?.name ?: "", color = Fm.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tr("Stock · ${q?.exchange ?: "US"}", "Hisse · ${q?.exchange ?: "ABD"}"), color = Fm.textFaint, fontSize = 11.sp, maxLines = 1)
+                Text(tr("Stock · ${q?.exchange.orEmpty()} · ${q?.currency.orEmpty()}", "Hisse · ${q?.exchange.orEmpty()} · ${q?.currency.orEmpty()}"), color = Fm.textFaint, fontSize = 11.sp, maxLines = 1)
             }
             IconButton(onClick = onWatch, modifier = Modifier.size(40.dp)) { Icon(if (watched) Icons.Default.Star else Icons.Default.StarBorder, tr("Watchlist", "İzleme listesi"), tint = if (watched) Fm.yellow else Fm.textDim) }
             IconButton(onClick = onAlerts, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.NotificationsNone, tr("Price alerts", "Fiyat alarmları"), tint = Fm.textDim) }
@@ -128,13 +128,13 @@ fun StockInfoPanel(q: StockQuote?, modifier: Modifier = Modifier) {
         val pos52 = if (q.high52 > q.low52) (q.price - q.low52) / (q.high52 - q.low52) * 100 else Double.NaN
         Row2(tr("Position in 52-week range", "52 hafta aralığındaki konum"), Fmt.pct(pos52, 0, false))
         Row2(tr("Volume (shares)", "Hacim (adet)"), Fmt.compact(q.volume))
-        Row2(tr("Traded value (approx.)", "İşlem değeri (yaklaşık)"), Fmt.usd(q.volume * q.price))
+        Row2(tr("Traded value (approx.)", "İşlem değeri (yaklaşık)"), Fmt.compact(q.volume * q.price) + " " + q.currency)
         Row2(tr("Exchange", "Borsa"), q.exchange)
         Row2(tr("Status", "Durum"), q.state.label)
         Row2(tr("Last trade", "Son işlem"), if (q.marketTime > 0) Fmt.dateTime(q.marketTime) else "—")
         Spacer(Modifier.size(6.dp))
         ProvenanceBadge(Provenance.REST, extra = tr("Yahoo Finance · listing: Nasdaq Trader", "Yahoo Finance · liste: Nasdaq Trader"))
-        Text(tr("Stock prices can be delayed. Regular session 09:30–16:00, pre-market from 04:00 and after hours until 19:00 (New York). Yahoo publishes no volume for extended hours.", "Hisse fiyatları gecikmeli olabilir. Normal seans 09:30–16:00; seans öncesi 04:00'ten, seans sonrası 19:00'a kadar (New York). Yahoo uzatılmış saatlerde hacim yayınlamaz."), color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        if (com.nazmiefearmutcu.flowmap.mobile.data.Market.forTicker(q.ticker).us) Text(tr("Stock prices can be delayed. Regular session 09:30–16:00, pre-market from 04:00 and after hours until 19:00 (New York). Yahoo publishes no volume for extended hours.", "Hisse fiyatları gecikmeli olabilir. Normal seans 09:30–16:00; seans öncesi 04:00'ten, seans sonrası 19:00'a kadar (New York). Yahoo uzatılmış saatlerde hacim yayınlamaz."), color = Fm.textFaint, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

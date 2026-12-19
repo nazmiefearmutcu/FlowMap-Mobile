@@ -40,12 +40,9 @@ import com.nazmiefearmutcu.flowmap.mobile.data.ChartView
 import com.nazmiefearmutcu.flowmap.mobile.data.ChartZone
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.DropdownChip
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorPickerSheet
-import com.nazmiefearmutcu.flowmap.mobile.ui.components.ColorSwatch
-import com.nazmiefearmutcu.flowmap.mobile.ui.components.FilterChipRow
 import androidx.compose.ui.graphics.toArgb
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.alerts.AlertsSheet
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Accent
-import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ColorStyle
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.ThemeMode
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -85,11 +82,7 @@ fun MeScreen() {
     val lang by s.lang.collectAsState()
     val theme by s.theme.collectAsState()
     val accent by s.accent.collectAsState()
-    val colorStyle by s.colorStyle.collectAsState()
-    val redUp by s.redUp.collectAsState()
     val customAccent by s.customAccent.collectAsState()
-    val customUp by s.customUp.collectAsState()
-    val customDown by s.customDown.collectAsState()
     var picking by remember { mutableStateOf<String?>(null) }
     val chartView by s.chartView.collectAsState()
     val zone by s.zone.collectAsState()
@@ -111,6 +104,7 @@ fun MeScreen() {
             }
         }
 
+        com.nazmiefearmutcu.flowmap.mobile.ui.components.InterestControls()
         SectionTitle(tr("Data", "Veri"))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -152,17 +146,6 @@ fun MeScreen() {
                         contentAlignment = Alignment.Center,
                     ) { if (customAccent == 0) Text("+", color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                 }
-                Text(tr("Up and down colours", "Yükseliş ve düşüş renkleri"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Segmented(listOf(tr("Green up · red down", "Yeşil yükseliş · kırmızı düşüş"), tr("Red up · green down", "Kırmızı yükseliş · yeşil düşüş")), if (redUp) 1 else 0, { s.setRedUp(it == 1) })
-                FilterChipRow(ColorStyle.entries.map { it.label }, if (customUp == 0 && customDown == 0) setOf(colorStyle.ordinal) else emptySet(), { s.setColorStyle(ColorStyle.entries[it]); s.setCustomUp(0); s.setCustomDown(0) })
-                Text(tr("Tap a colour to pick your own; it is used for candles, changes and order flow everywhere.", "Kendi rengini seçmek için bir renge dokun; mumlarda, değişimlerde ve emir akışında her yerde kullanılır."), color = Fm.textDim, fontSize = 12.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ColorSwatch(tr("Rising", "Yükseliş"), Fm.up, { picking = "up" })
-                    Spacer(Modifier.width(18.dp))
-                    ColorSwatch(tr("Falling", "Düşüş"), Fm.down, { picking = "down" })
-                    Spacer(Modifier.weight(1f))
-                    CandlePreview()
-                }
             }
         }
 
@@ -183,6 +166,7 @@ fun MeScreen() {
                     }
                     Icon(Icons.Default.NotificationsNone, null, tint = Fm.cyan)
                 }
+                ToggleRow(tr("Instant alerts", "Anında alarm"), tr("Keeps watching prices while the app is closed, with a small permanent notification; uses some battery. Off: checked about every 15 minutes.", "Uygulama kapalıyken de fiyatı izler; küçük, kalıcı bir bildirim gösterir ve biraz pil harcar. Kapalıysa yaklaşık 15 dakikada bir denetlenir."), s.instantAlerts.collectAsState().value, s::setInstantAlerts)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
                         val p = s.prefs
@@ -202,19 +186,6 @@ fun MeScreen() {
         SectionTitle(tr("Display", "Ekran"))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(tr("Heatmap colour ramp", "Isı haritası renk skalası"), color = Fm.text, fontWeight = FontWeight.SemiBold)
-                Text(tr("Colours of the order-book heatmap and the liquidation heatmap: dark is little, bright is a lot.", "Emir defteri ve likidasyon ısı haritalarının renkleri: koyu az, parlak çok demektir."), color = Fm.textDim, fontSize = 12.sp)
-                HeatPalette.entries.forEach { hp ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (hp == palette) Fm.cyan.copy(alpha = 0.12f) else Color.Transparent)
-                            .border(1.dp, if (hp == palette) Fm.cyan else Color.Transparent, RoundedCornerShape(10.dp))
-                            .clickable { s.setPalette(hp) }.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(hp.label, color = if (hp == palette) Fm.cyan else Fm.text, fontWeight = FontWeight.Medium, modifier = Modifier.width(84.dp))
-                        Box(Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(0, 48, 96, 144, 192, 255).map { Color(hp.lut[it]) })))
-                    }
-                }
                 ToggleRow(tr("Haptic feedback", "Titreşim geri bildirimi"), tr("Vibrate when the crosshair appears", "Artı imleci çıkınca titreşsin"), haptics, s::setHaptics)
                 ToggleRow(tr("Keep screen on", "Ekranı açık tut"), tr("While the live chart is open", "Canlı grafik açıkken"), keepOn, s::setKeepScreenOn)
             }
@@ -224,8 +195,8 @@ fun MeScreen() {
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    tr("FlowMap Mobile reads public market data directly from Binance and Bybit, curated RSS feeds and the alternative.me Fear & Greed index. ", "FlowMap Mobile, herkese açık piyasa verilerini doğrudan Binance ve Bybit'ten, seçilmiş RSS kaynaklarından ve alternative.me Korku ve Açgözlülük endeksinden okur. ") +
-                        tr("There is no account, no tracking and no FlowMap server: settings stay on this phone.", "Hesap, izleme ya da FlowMap sunucusu yok: ayarlar bu telefonda kalır."),
+                    tr("When viewing history is on, the last 100 symbols you open are stored on this phone for suggestions. You can turn it off or clear it in Profile.",
+                        "İzleme geçmişi açıkken öneriler için son 100 sembol açılışı bu telefonda saklanır. Profil’den geçmişi kapatabilir veya silebilirsin."),
                     color = Fm.text, fontSize = 14.sp,
                 )
                 Text(
@@ -240,29 +211,13 @@ fun MeScreen() {
                 LinkRow(tr("FlowMap desktop (Windows, macOS, Linux)", "FlowMap masaüstü (Windows, macOS, Linux)")) { open(DESKTOP_URL) }
                 LinkRow(tr("Licence: Apache 2.0", "Lisans: Apache 2.0")) { open("https://www.apache.org/licenses/LICENSE-2.0") }
                 Text(tr("Price alerts are checked on this phone from public tickers; nothing is sent to FlowMap. Charts never place orders.", "Fiyat alarmları bu telefonda herkese açık fiyat verilerinden denetlenir; FlowMap'e hiçbir şey gönderilmez. Grafikler asla emir vermez."), color = Fm.textDim, fontSize = 12.sp)
-                Text(tr("Data: Binance, Bybit, OKX, Hyperliquid, Nasdaq, Yahoo Finance, CNN (stock-market Fear & Greed), alternative.me and the publishers named on each story. Their terms of use apply.", "Veri: Binance, Bybit, OKX, Hyperliquid, Nasdaq, Yahoo Finance, CNN (hisse piyasası Korku ve Açgözlülük), alternative.me ve her haberde adı geçen yayıncılar. Onların kullanım koşulları geçerlidir."), color = Fm.textFaint, fontSize = 12.sp)
+                Text(tr("Data: Binance, Bybit, OKX, Hyperliquid, Nasdaq, TradingView, Yahoo Finance, CNN (stock-market Fear & Greed), alternative.me and the publishers named on each story. Their terms of use apply.", "Veri: Binance, Bybit, OKX, Hyperliquid, Nasdaq, TradingView, Yahoo Finance, CNN (hisse piyasası Korku ve Açgözlülük), alternative.me ve her haberde adı geçen yayıncılar. Onların kullanım koşulları geçerlidir."), color = Fm.textFaint, fontSize = 12.sp)
             }
         }
     }
     if (showAlerts) AlertsSheet(onNew = null, onOpen = { s.setSymbol(it) }, onDismiss = { showAlerts = false })
     when (picking) {
         "accent" -> ColorPickerSheet(tr("Accent colour", "Vurgu rengi"), Fm.cyan, { s.setCustomAccent(it.toArgb()) }, { picking = null }, onReset = { s.setCustomAccent(0) })
-        "up" -> ColorPickerSheet(tr("Rising colour", "Yükseliş rengi"), Fm.up, { c -> if (redUp) s.setCustomDown(c.toArgb()) else s.setCustomUp(c.toArgb()) }, { picking = null }, onReset = { s.setCustomUp(0); s.setCustomDown(0) })
-        "down" -> ColorPickerSheet(tr("Falling colour", "Düşüş rengi"), Fm.down, { c -> if (redUp) s.setCustomUp(c.toArgb()) else s.setCustomDown(c.toArgb()) }, { picking = null }, onReset = { s.setCustomUp(0); s.setCustomDown(0) })
-    }
-}
-
-/** Three small candles in the current rising and falling colours. */
-@Composable
-private fun CandlePreview() {
-    androidx.compose.foundation.Canvas(Modifier.size(width = 54.dp, height = 34.dp)) {
-        val w = size.width / 3
-        listOf(Triple(0.15f, 0.75f, true), Triple(0.35f, 0.95f, false), Triple(0.05f, 0.55f, true)).forEachIndexed { i, (top, bottom, up) ->
-            val c = if (up) Fm.up else Fm.down
-            val x = w * i + w / 2
-            drawLine(c, androidx.compose.ui.geometry.Offset(x, size.height * (top - 0.05f).coerceAtLeast(0f)), androidx.compose.ui.geometry.Offset(x, size.height * (bottom + 0.05f).coerceAtMost(1f)), 2f)
-            drawRect(c, androidx.compose.ui.geometry.Offset(x - w * 0.3f, size.height * (top + 0.1f)), androidx.compose.ui.geometry.Size(w * 0.6f, size.height * (bottom - top - 0.2f)))
-        }
     }
 }
 

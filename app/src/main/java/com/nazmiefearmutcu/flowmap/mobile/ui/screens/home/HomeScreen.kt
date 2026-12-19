@@ -31,11 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazmiefearmutcu.flowmap.mobile.data.AppGraph
 import com.nazmiefearmutcu.flowmap.mobile.data.Venue
-import com.nazmiefearmutcu.flowmap.mobile.ui.brand.PixelLogoIcon
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.DropdownChip
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.ErrorBanner
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.SymbolPickerSheet
 import com.nazmiefearmutcu.flowmap.mobile.ui.components.TopTabs
+import com.nazmiefearmutcu.flowmap.mobile.ui.screens.assistant.AssistantButton
 import com.nazmiefearmutcu.flowmap.mobile.ui.screens.liq.LiqMapScreen
 import com.nazmiefearmutcu.flowmap.mobile.ui.theme.Fm
 
@@ -43,7 +43,7 @@ private val homeTabs get() = listOf(tr("Overview", "Genel bakış"), tr("Liq Map
 
 /** Home: the analytics hub with top tabs, laid out like the reference screen. */
 @Composable
-fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
+fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, onAssistant: () -> Unit, fullscreen: Boolean, onFullscreen: (Boolean) -> Unit) {
     var picker by rememberSaveable { mutableStateOf(false) }
     val market by AppGraph.settings.market.collectAsState()
     val blocked by AppGraph.blocked.collectAsState()
@@ -51,8 +51,8 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
     Column(Modifier.fillMaxSize()) {
         if (!fullscreen) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                PixelLogoIcon(36.dp)
-                Spacer(Modifier.width(12.dp))
+                AssistantButton(onAssistant)
+                Spacer(Modifier.width(10.dp))
                 Row(
                     Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(50)).background(Fm.surfaceHigh).clickable { picker = true }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -62,12 +62,17 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
                     Text(tr("Search Assets", "Varlık ara"), color = Fm.textDim, fontSize = 16.sp, textDecoration = TextDecoration.Underline)
                 }
                 Spacer(Modifier.width(8.dp))
-                // The market Home is about; the crypto venue is chosen in Profile.
-                DropdownChip(market.label, com.nazmiefearmutcu.flowmap.mobile.data.Market.entries, { it.label }, AppGraph.settings::setMarket,
-                    optionDetail = { if (it.isStock) tr("US stocks · Nasdaq.com", "ABD hisseleri · Nasdaq.com") else tr("Perpetual futures · Binance / Bybit", "Vadeli işlemler · Binance / Bybit") })
+                val prefs by AppGraph.settings.personal.interests.collectAsState()
+                val options = (prefs.markets + com.nazmiefearmutcu.flowmap.mobile.data.Market.entries).distinct()
+                DropdownChip(market.label, options, { it.label }, { AppGraph.settings.setMarket(it); onTab(0) }, optionDetail = { it.description })
             }
-            TopTabs(homeTabs, tab, onTab, Modifier.padding(top = 4.dp, bottom = 6.dp))
-            if (blocked.isNotEmpty()) {
+            val pinned by AppGraph.settings.personal.interests.collectAsState()
+            val others = pinned.markets.filter { it != market }
+            val tabs = if (market.isStock) listOf(homeTabs.first()) else homeTabs
+            TopTabs(tabs + others.map { it.label }, if (market.isStock) 0 else tab, { idx ->
+                if (idx < tabs.size) onTab(idx) else { AppGraph.settings.setMarket(others[idx - tabs.size]); onTab(0) }
+            }, Modifier.padding(top = 4.dp, bottom = 6.dp))
+            if (!market.isStock && blocked.isNotEmpty()) {
                 ErrorBanner(
                     tr("${blocked.joinToString { it.short }} is not available in your region; using ${blocked.first().other.short} instead.", "${blocked.joinToString { it.short }} bölgende kullanılamıyor; yerine ${blocked.first().other.short} kullanılıyor."),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -75,7 +80,7 @@ fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChart: (String) -> Unit, fu
             }
         }
         Box(Modifier.weight(1f)) {
-            when (tab) {
+            when (if (market.isStock) 0 else tab) {
                 0 -> OverviewScreen(onOpenChart)
                 1 -> LiqMapScreen(fullscreen, onFullscreen)
                 2 -> LiqDataScreen()

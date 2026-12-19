@@ -110,10 +110,15 @@ fun NameDialog(title: String, initial: String, onDone: (String) -> Unit, onDismi
 
 /** Rename, reorder, remove symbols from, or delete a watchlist. */
 @Composable
-fun EditListSheet(index: Int, onDismiss: () -> Unit) {
+fun EditListSheet(index: Int, allowed: Set<String>, onDismiss: () -> Unit) {
     val s = AppGraph.settings
     val lists by s.watchlists.collectAsState()
     val w = lists.getOrNull(index) ?: return onDismiss()
+    val visible = w.symbols.filter { it in allowed }
+    fun move(symbol: String, to: Int) {
+        val target = visible.getOrNull(to) ?: return
+        s.moveInList(index, w.symbols.indexOf(symbol), w.symbols.indexOf(target))
+    }
     var rename by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Fm.surface) {
@@ -122,14 +127,14 @@ fun EditListSheet(index: Int, onDismiss: () -> Unit) {
                 Text(w.title(), color = Fm.text, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { rename = true }) { Text(tr("Rename", "Yeniden adlandır"), color = Fm.cyan) }
             }
-            if (w.symbols.isEmpty()) Text(tr("No symbols yet. Tap the star on any market or stock.", "Henüz sembol yok. Bir piyasa ya da hissedeki yıldıza dokun."), color = Fm.textDim, modifier = Modifier.padding(vertical = 12.dp))
+            if (visible.isEmpty()) Text(tr("No symbols from this market.", "Bu piyasadan henüz sembol yok."), color = Fm.textDim, modifier = Modifier.padding(vertical = 12.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-                itemsIndexed(w.symbols, key = { _, sym -> sym }) { i, sym ->
+                itemsIndexed(visible, key = { _, sym -> sym }) { i, sym ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(displaySymbol(sym), color = Fm.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         if (sym.startsWith("US:")) { Text(tr("Stock", "Hisse"), color = Fm.textDim, fontSize = 12.sp); Spacer(Modifier.width(8.dp)) }
-                        IconButton(onClick = { s.moveInList(index, i, i - 1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, tr("Move up", "Yukarı taşı"), tint = if (i > 0) Fm.text else Fm.textFaint) }
-                        IconButton(onClick = { s.moveInList(index, i, i + 1) }, enabled = i < w.symbols.size - 1) { Icon(Icons.Default.KeyboardArrowDown, tr("Move down", "Aşağı taşı"), tint = if (i < w.symbols.size - 1) Fm.text else Fm.textFaint) }
+                        IconButton(onClick = { move(sym, i - 1) }, enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, tr("Move up", "Yukarı taşı"), tint = if (i > 0) Fm.text else Fm.textFaint) }
+                        IconButton(onClick = { move(sym, i + 1) }, enabled = i < visible.size - 1) { Icon(Icons.Default.KeyboardArrowDown, tr("Move down", "Aşağı taşı"), tint = if (i < visible.size - 1) Fm.text else Fm.textFaint) }
                         IconButton(onClick = { s.setInList(index, sym, false) }) { Icon(Icons.Default.Close, tr("Remove", "Çıkar"), tint = Fm.textDim) }
                     }
                 }

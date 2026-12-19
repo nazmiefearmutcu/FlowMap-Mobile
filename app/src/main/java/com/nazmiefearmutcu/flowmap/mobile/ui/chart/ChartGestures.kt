@@ -36,8 +36,6 @@ class ChartGestureCallbacks(
     val onInteraction: () -> Unit = {},
     /** Offered every touch-down first; a non-null claim handles the whole one-finger gesture. */
     val claim: ((Offset) -> DragClaim?)? = null,
-    /** Called after any pan or zoom (used to load older history near the left edge). */
-    val onViewChanged: () -> Unit = {},
 )
 
 /**
@@ -170,7 +168,7 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
         var flingJob: Job? = null
         var lastTapTime = 0L
         var lastTapPos = Offset.Zero
-        fun pan(dx: Float, dy: Float) { viewport.pan(dx, if (lockY) 0f else dy); cb.onViewChanged() }
+        fun pan(dx: Float, dy: Float) { viewport.pan(dx, if (lockY) 0f else dy) }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             flingJob?.cancel()
@@ -272,7 +270,7 @@ fun Modifier.chartGestures(viewport: ChartViewport, scope: CoroutineScope, cb: C
                             pan(pv.x, pv.y)
                             val (fx, fy) = pinch.factors(csx, csy)
                             val fyy = if (lockY) 1f else fy
-                            if (fx != 1f || fyy != 1f) { viewport.zoom(fx, fyy, cc.x, cc.y); cb.onViewChanged() }
+                            if (fx != 1f || fyy != 1f) { viewport.zoom(fx, fyy, cc.x, cc.y) }
                             tracker.resetTracking()
                             lastSingle = false
                         } else {

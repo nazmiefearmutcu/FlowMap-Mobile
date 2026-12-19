@@ -40,7 +40,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Settings
+import com.nazmiefearmutcu.flowmap.mobile.data.Discovery
+import com.nazmiefearmutcu.flowmap.mobile.ui.components.MarketStrip
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.TextButton
 import com.nazmiefearmutcu.flowmap.mobile.data.Market
@@ -96,13 +98,13 @@ import kotlin.math.abs
 /** One row of the table: a perpetual or a US stock. */
 private class Row(
     val symbol: String, val title: String, val sub: String, val price: Double, val change: Double,
-    val funding: Double, val volume: Double, val stock: Boolean, val marketCap: Double = Double.NaN, val sector: String = "",
+    val funding: Double, val volume: Double, val stock: Boolean, val marketCap: Double = Double.NaN, val sector: String = "", val currency: String = "USD",
 )
 
 /** Sort orders; [ORDER] keeps a watchlist in the user's own order. */
 private enum class Sort(private val en: String, private val trk: String) {
     ORDER("My order", "Sıram"), VOLUME("Volume", "Hacim"), CHANGE("Change", "Değişim"), PRICE("Price", "Fiyat"),
-    FUNDING("Funding", "Fonlama"), CAP("Market cap", "Piyasa değeri"), NAME("Name", "Ad");
+    FUNDING("Funding", "Fonlama"), CAP("Market cap", "Piyasa değeri"), NAME("Name", "Ad"), PERSONAL("For you", "Sana özel");
     val label: String get() = tr(en, trk)
 }
 
@@ -126,15 +128,18 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
     val watch by settings.watchlist.collectAsState()
     val lists by settings.watchlists.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
-    var marketIx by rememberPrefInt("markets.market", 0)
-    val market = Market.entries.getOrElse(marketIx) { Market.CRYPTO }
+    val market by settings.market.collectAsState()
+    val personal by settings.personal.interests.collectAsState()
+    val history by settings.personal.recent.collectAsState()
+    val recent = if (personal.history) history else emptyList()
+    LaunchedEffect(market) { query = "" }
     // 0 = the whole market, k = watchlist k - 1.
-    var scope by rememberPrefInt("markets.scope", 0)
-    var sortIx by rememberPrefInt("markets.sort", Sort.VOLUME.ordinal)
+    var scope by rememberPrefInt("markets.scope.${market.name}", 0)
+    var sortIx by rememberPrefInt("markets.rank.${market.name}", Sort.PERSONAL.ordinal)
     var desc by rememberPrefInt("markets.desc", 1)
     var tilesOn by rememberPrefInt("markets.tiles", 1)
     var col2 by rememberPrefInt("markets.col2", 0)
-    var sectorPref by rememberPrefString("markets.sectors", "")
+    var sectorPref by rememberPrefString("markets.sectors.${market.name}", "")
     val sectors = sectorPref.split('|').filter { it.isNotBlank() }.toSet()
     var sheet by remember { mutableStateOf<String?>(null) }
     var editList by remember { mutableStateOf<Int?>(null) }
@@ -142,15 +147,21 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
     val (onStar, chooser) = rememberWatchToggle()
     if (scope > lists.size) scope = 0
     val list = lists.getOrNull(scope - 1)
-    val sort = Sort.entries.getOrElse(sortIx) { Sort.VOLUME }.let { if (it == Sort.ORDER && list == null) Sort.VOLUME else it }
+    val sort = Sort.entries.getOrElse(sortIx) { Sort.PERSONAL }.let {
+        when {
+            list != null && it == Sort.PERSONAL -> Sort.ORDER
+            (it == Sort.ORDER && list == null) || (it == Sort.FUNDING && market.isStock) || (it == Sort.CAP && !market.isStock) -> Sort.PERSONAL
+            else -> it
+        }
+    }
 
     // Crypto: live tickers. Stocks: Nasdaq's screener every 30 s.
     val hub = AppGraph.tickerHub
-    DisposableEffect(venue) { hub.acquire(venue); onDispose { hub.release() } }
+    if (!market.isStock) DisposableEffect(venue) { hub.acquire(venue); onDispose { hub.release() } }
     val live by hub.state.collectAsState()
     val tickers = live.list
     var stocks by remember(market) { mutableStateOf<List<StockRow>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember(market) { mutableStateOf<String?>(null) }
     LaunchedEffect(market) {
         while (market.isStock) {
             AppGraph.awaitForeground()
@@ -158,48 +169,30 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
             delay(30_000)
         }
     }
-    // Stocks on the open list are quoted from Yahoo every 15 s.
-    val stockSyms = list?.symbols?.filter { isStock(it) }.orEmpty()
-    var quotes by remember { mutableStateOf<Map<String, StockQuote>>(emptyMap()) }
-    LaunchedEffect(stockSyms) {
-        while (stockSyms.isNotEmpty()) {
-            AppGraph.awaitForeground()
-            val got = coroutineScope {
-                stockSyms.map { s ->
-                    async {
-                        runCatching {
-                            val t = stockTicker(s)
-                            val (q, _) = YahooStocks.chart(t, Interval.M5, null, null, range = "1d", prePost = true)
-                            StockQuotes.put(t, q)
-                            s to StockQuotes.flow(t).value!!
-                        }.getOrNull()
-                    }
-                }.awaitAll().filterNotNull().toMap()
-            }
-            quotes = quotes + got
-            delay(15_000)
+    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
+    LaunchedEffect(market) { if (!market.isStock) nonCoin = AppGraph.nonCoinPerps() }
+    fun perpRow(t: Ticker) = Row(t.symbol, t.base, tr("Vol ${Fmt.usd(t.quoteVolume)}", "Hacim ${Fmt.usd(t.quoteVolume)}"), t.last, t.changePct, t.fundingRate, t.quoteVolume, false)
+    fun stockRow(r: StockRow) = Row(r.symbol, r.ticker, r.name, r.last, r.changePct, Double.NaN, r.dollarVolume.takeIf { !it.isNaN() } ?: 0.0, true, r.marketCap, r.sector, r.currency)
+    val q = query.trim().uppercase()
+    val universe = remember(market, stocks, if (!market.isStock) tickers else null, nonCoin, personal, recent, watch, sort) {
+        if (market.isStock) {
+            val data = if (sort == Sort.PERSONAL) Discovery.stocks(stocks, personal, recent, watch) else stocks
+            data.map(::stockRow)
+        } else {
+            val data = tickers.filter { nonCoin?.get(it.symbol) == null }
+            (if (sort == Sort.PERSONAL) Discovery.crypto(data, personal.crypto, recent, watch) else data).map(::perpRow)
         }
     }
-    var nonCoin by remember { mutableStateOf<Map<String, String>?>(null) }
-    LaunchedEffect(Unit) { nonCoin = AppGraph.nonCoinPerps() }
-    val bySymbol = live.bySymbol
-    fun perpRow(t: Ticker) = Row(t.symbol, t.base, tr("Vol ${Fmt.usd(t.quoteVolume)}", "Hacim ${Fmt.usd(t.quoteVolume)}"), t.last, t.changePct, t.fundingRate, t.quoteVolume, false)
-    fun stockRow(r: StockRow) = Row(r.symbol, r.ticker, r.name, r.last, r.changePct, Double.NaN, r.dollarVolume.takeIf { !it.isNaN() } ?: 0.0, true, r.marketCap, r.sector)
-    val q = query.trim().uppercase()
-    val rows: List<Row> = when {
-        list != null -> list.symbols.mapNotNull { s ->
-            if (isStock(s)) quotes[s]?.let { sq -> Row(s, stockTicker(s), sq.name, sq.latest, sq.changePct, Double.NaN, sq.volume * sq.price, true) }
-                ?: Row(s, stockTicker(s), tr("Stock · loading…", "Hisse · yükleniyor…"), Double.NaN, Double.NaN, Double.NaN, 0.0, true)
-            else bySymbol[s]?.let(::perpRow)
-        }
-        market.isStock -> stocks.filter { sectors.isEmpty() || it.sector in sectors }.map(::stockRow)
-        // Crypto: coins only; stock perpetuals are listed with their exchange's stocks.
-        else -> tickers.filter { nonCoin?.get(it.symbol) == null }.map(::perpRow)
+    val bySymbol = remember(universe) { universe.associateBy { it.symbol } }
+    val rows = when {
+        list != null -> Discovery.inMarket(list.symbols, bySymbol)
+        market.isStock && sectors.isNotEmpty() -> universe.filter { it.sector in sectors }
+        else -> universe
     }
     val filtered = rows.filter { q.isEmpty() || it.symbol.uppercase().contains(q) || it.title.uppercase().contains(q) || it.sub.uppercase().contains(q) }
     fun Double.orLow() = if (isNaN()) Double.NEGATIVE_INFINITY else this
     val ascending = when (sort) {
-        Sort.ORDER -> filtered
+        Sort.ORDER, Sort.PERSONAL -> filtered
         Sort.VOLUME -> filtered.sortedBy { it.volume }
         Sort.CHANGE -> filtered.sortedBy { it.change.orLow() }
         Sort.PRICE -> filtered.sortedBy { it.price.orLow() }
@@ -207,13 +200,12 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
         Sort.CAP -> filtered.sortedBy { it.marketCap.orLow() }
         Sort.NAME -> filtered.sortedByDescending { it.title }
     }
-    val sorted = if (sort == Sort.ORDER || desc != 1) ascending else ascending.reversed()
-    val tiles: List<Row> = if (market.isStock && list == null) stocks.sortedByDescending { it.dollarVolume.takeIf { v -> !v.isNaN() } ?: 0.0 }.take(12).map(::stockRow)
-        else tickers.filter { nonCoin?.get(it.symbol) == null }.sortedByDescending { it.quoteVolume }.take(12).map(::perpRow)
+    val sorted = if (sort == Sort.ORDER || sort == Sort.PERSONAL || desc != 1) ascending else ascending.reversed()
+    val tiles = sorted.take(12)
     val title = list?.title() ?: market.label
     val subtitle = when {
-        list != null -> tr("${list.symbols.size} symbols · your list", "${list.symbols.size} sembol · listen")
-        market.isStock -> tr("${stocks.size} stocks · Nasdaq.com · ${if (sectors.isEmpty()) "all sectors" else sectors.joinToString(", ")}", "${stocks.size} hisse · Nasdaq.com · ${if (sectors.isEmpty()) "tüm sektörler" else sectors.joinToString(", ")}")
+        list != null -> tr("${rows.size} symbols · ${market.label}", "${rows.size} sembol · ${market.label}")
+        market.isStock -> tr("${stocks.size} stocks · ${market.provider} · ${if (sectors.isEmpty()) "all sectors" else sectors.joinToString(", ")}", "${stocks.size} hisse · ${market.provider} · ${if (sectors.isEmpty()) "tüm sektörler" else sectors.joinToString(", ")}")
         else -> tr("${venue.label} perpetuals · 24 h · live", "${venue.label} vadelileri · 24 sa · canlı")
     }
 
@@ -226,11 +218,17 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
                 }
                 IconButton(onClick = { sheet = "filter" }) { Icon(Icons.Default.FilterList, tr("Filter", "Filtre"), tint = if (list != null || sectors.isNotEmpty() || market != Market.CRYPTO) Fm.cyan else Fm.text) }
                 IconButton(onClick = { sheet = "sort" }) { Icon(Icons.AutoMirrored.Filled.Sort, tr("Sort", "Sırala"), tint = Fm.text) }
-                IconButton(onClick = { sheet = "custom" }) { Icon(Icons.Default.Tune, tr("Customize", "Özelleştir"), tint = Fm.text) }
+                IconButton(onClick = { sheet = "custom" }) { Icon(Icons.Default.Settings, tr("Customize", "Özelleştir"), tint = Fm.text) }
+            }
+            MarketStrip(market) { settings.setMarket(it); scope = 0; query = "" }
+            androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ScopeChip(Sort.PERSONAL.label, scope == 0 && sort == Sort.PERSONAL) { scope = 0; sortIx = Sort.PERSONAL.ordinal; sectorPref = "" }
+                ScopeChip(tr("All", "Tümü"), scope == 0 && sort != Sort.PERSONAL) { scope = 0; sortIx = Sort.VOLUME.ordinal; desc = 1; sectorPref = "" }
+                lists.forEachIndexed { i, w -> ScopeChip(w.title(), scope == i + 1) { scope = i + 1; sortIx = Sort.ORDER.ordinal } }
             }
             error?.let { ErrorBanner(it, modifier = Modifier.padding(12.dp)) }
         }
-        if (tilesOn == 1 && tiles.isNotEmpty()) item {
+        if (list == null && tilesOn == 1 && tiles.isNotEmpty()) item {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 tiles.chunked(4).forEach { row ->
                     androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -250,20 +248,20 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             )
             androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("${filtered.size} shown · sorted by ${sort.label.lowercase()}${if (sort != Sort.ORDER) if (desc == 1) " ↓" else " ↑" else ""}", "${filtered.size} gösteriliyor · sıralama: ${sort.label.lowercase()}${if (sort != Sort.ORDER) if (desc == 1) " ↓" else " ↑" else ""}"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(tr("${filtered.size} shown · sorted by ${sort.label.lowercase()}${if (sort != Sort.ORDER && sort != Sort.PERSONAL) if (desc == 1) " ↓" else " ↑" else ""}", "${filtered.size} gösteriliyor · sıralama: ${sort.label.lowercase()}${if (sort != Sort.ORDER && sort != Sort.PERSONAL) if (desc == 1) " ↓" else " ↑" else ""}"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 if (list != null) IconButton(onClick = { editList = scope - 1 }) { Icon(Icons.Default.Edit, tr("Edit list", "Listeyi düzenle"), tint = Fm.textDim) }
             }
             val c2 = Column2.entries.getOrElse(col2) { Column2.AUTO }
             androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp, top = 6.dp, bottom = 4.dp)) {
                 Text(tr("Symbol", "Sembol"), color = Fm.textDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(when (c2) { Column2.AUTO -> if (market.isStock && list == null) tr("Price / Mkt cap", "Fiyat / P. değeri") else tr("Price / Funding", "Fiyat / Fonlama"); Column2.VOLUME -> tr("Price / Volume", "Fiyat / Hacim"); Column2.NONE -> tr("Price", "Fiyat") }, color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(120.dp))
-                Text(if (market.isStock && list == null) tr("Today", "Bugün") else tr("24 h", "24 sa"), color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(88.dp))
+                Text(when (c2) { Column2.AUTO -> if (market.isStock) tr("Price / Mkt cap", "Fiyat / P. değeri") else tr("Price / Funding", "Fiyat / Fonlama"); Column2.VOLUME -> tr("Price / Volume", "Fiyat / Hacim"); Column2.NONE -> tr("Price", "Fiyat") }, color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(120.dp))
+                Text(if (market.isStock) tr("Today", "Bugün") else tr("24 h", "24 sa"), color = Fm.textDim, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.width(88.dp))
             }
-            if (rows.isEmpty() && error == null && list == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Fm.cyan) }
-            if (list != null && list.symbols.isEmpty()) Text(tr("Star perpetuals or stocks to fill this list.", "Bu listeyi doldurmak için vadeli ya da hisselerdeki yıldıza dokun."), color = Fm.textDim, modifier = Modifier.padding(16.dp))
+            if (universe.isEmpty() && error == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Fm.cyan) }
+            if (universe.isNotEmpty() && filtered.isEmpty()) Text(tr("No matches in this market.", "Bu piyasada eşleşen sembol yok."), color = Fm.textDim, modifier = Modifier.padding(16.dp))
         }
         val c2 = Column2.entries.getOrElse(col2) { Column2.AUTO }
-        items(sorted.take(500), key = { it.symbol }) { r ->
+        items(sorted, key = { it.symbol }) { r ->
             Column(Modifier.combinedClickable(onClick = { onOpenChart(r.symbol) }, onLongClick = { if (r.stock) onOpenChart(r.symbol) else onOpenLiqMap(r.symbol) })) {
                 androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     val on = r.symbol in watch
@@ -279,11 +277,11 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
                         Text(r.sub, color = Fm.textDim, fontSize = 12.sp, style = Fm.num, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     Column(Modifier.width(120.dp), horizontalAlignment = Alignment.End) {
-                        Text(if (r.stock) Fmt.money(r.price) else Fmt.price(r.price), color = priceFlash(r.price), fontSize = 15.sp, style = Fm.num)
+                        Text(if (r.stock) "${Fmt.money(r.price)} ${r.currency}" else Fmt.price(r.price), color = priceFlash(r.price), fontSize = 15.sp, style = Fm.num)
                         when (c2) {
-                            Column2.AUTO -> if (r.stock) Text(if (r.marketCap.isNaN() || r.marketCap <= 0) "—" else Fmt.usd(r.marketCap), color = Fm.textDim, fontSize = 12.sp, style = Fm.num)
+                            Column2.AUTO -> if (r.stock) Text(if (r.marketCap.isNaN() || r.marketCap <= 0) "—" else Fmt.compact(r.marketCap) + " " + r.currency, color = Fm.textDim, fontSize = 12.sp, style = Fm.num)
                                 else Text(if (r.funding.isNaN()) "—" else Fmt.funding(r.funding), color = if (r.funding < 0) Fm.sell else Fm.textDim, fontSize = 12.sp, style = Fm.num)
-                            Column2.VOLUME -> Text(Fmt.usd(r.volume), color = Fm.textDim, fontSize = 12.sp, style = Fm.num)
+                            Column2.VOLUME -> Text(if (r.stock) Fmt.compact(r.volume) + " " + r.currency else Fmt.usd(r.volume), color = Fm.textDim, fontSize = 12.sp, style = Fm.num)
                             Column2.NONE -> Unit
                         }
                     }
@@ -295,19 +293,19 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
         }
     }
     chooser()
-    editList?.let { EditListSheet(it) { editList = null } }
+    editList?.let { EditListSheet(it, bySymbol.keys) { editList = null } }
     if (newList) NameDialog(tr("New list", "Yeni liste"), "", onDone = { name -> val i = settings.addList(name); scope = i + 1; sortIx = Sort.ORDER.ordinal; newList = false }, onDismiss = { newList = false })
     when (sheet) {
         "filter" -> FmSheet({ sheet = null }, tr("Filter", "Filtre")) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SheetLabel(tr("Market", "Piyasa"))
-                Market.entries.forEach { m ->
-                    Choice(m.label, if (m.isStock) tr("Every listed stock · Nasdaq.com", "Listelenen tüm hisseler · Nasdaq.com") else tr("Perpetual futures · live", "Vadeli işlemler · canlı"), scope == 0 && market == m) {
-                        marketIx = m.ordinal; scope = 0; if (sort == Sort.ORDER) sortIx = Sort.VOLUME.ordinal
+                (personal.markets + Market.CRYPTO + Market.countries + Market.entries).distinct().forEach { m ->
+                    Choice(m.label, m.description, scope == 0 && market == m) {
+                        settings.setMarket(m); scope = 0; sheet = null
                     }
                 }
                 SheetLabel(tr("My lists", "Listelerim"))
-                lists.forEachIndexed { i, w -> Choice("${w.title()} (${w.symbols.size})", null, scope == i + 1) { scope = i + 1; sortIx = Sort.ORDER.ordinal } }
+                lists.forEachIndexed { i, w -> Choice("${w.title()} (${w.symbols.count { it in bySymbol }})", null, scope == i + 1) { scope = i + 1; sortIx = Sort.ORDER.ordinal } }
                 TextButton(onClick = { sheet = null; newList = true }) { Text(tr("+ New list", "+ Yeni liste"), color = Fm.cyan) }
                 if (market.isStock && list == null) {
                     SheetLabel(tr("Sectors", "Sektörler"))
@@ -315,16 +313,16 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
                     FilterChipRow(all, all.indices.filter { all[it] in sectors }.toSet(), { i ->
                         val sec = all[i]
                         sectorPref = (if (sec in sectors) sectors - sec else sectors + sec).joinToString("|")
-                    }, scrollable = false)
+                    }, scrollable = true)
                     if (sectors.isNotEmpty()) TextButton(onClick = { sectorPref = "" }) { Text(tr("All sectors", "Tüm sektörler"), color = Fm.cyan) }
                 }
             }
         }
         "sort" -> FmSheet({ sheet = null }, tr("Sort by", "Sırala")) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val options = Sort.entries.filter { (it != Sort.ORDER || list != null) && (it != Sort.FUNDING || !market.isStock || list != null) && (it != Sort.CAP || market.isStock) }
+                val options = Sort.entries.filter { (it != Sort.PERSONAL || list == null) && (it != Sort.ORDER || list != null) && (it != Sort.FUNDING || !market.isStock) && (it != Sort.CAP || market.isStock) }
                 options.forEach { o -> Choice(o.label, null, sort == o) { sortIx = o.ordinal } }
-                if (sort != Sort.ORDER) {
+                if (sort != Sort.ORDER && sort != Sort.PERSONAL) {
                     SheetLabel(tr("Direction", "Yön"))
                     Segmented(listOf(tr("High to low", "Yüksekten düşüğe"), tr("Low to high", "Düşükten yükseğe")), if (desc == 1) 0 else 1, { desc = if (it == 0) 1 else 0 })
                 }
@@ -333,7 +331,8 @@ fun MarketsScreen(onOpenChart: (String) -> Unit, onOpenLiqMap: (String) -> Unit)
         }
         "custom" -> FmSheet({ sheet = null }, tr("Customize Markets", "Piyasaları özelleştir")) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SettingToggle(tr("Heat tiles", "Isı kutucukları"), tr("The 12 most traded symbols on top", "En çok işlem gören 12 sembol üstte"), tilesOn == 1) { tilesOn = if (it) 1 else 0 }
+                TextButton(onClick = { sheet = null; settings.editingInterests.value = true }) { Text(tr("Edit interests", "İlgi alanlarını düzenle"), color = Fm.cyan) }
+                SettingToggle(tr("Heat tiles", "Isı kutucukları"), tr("First 12 symbols in the current list", "Seçili listedeki ilk 12 sembol üstte"), tilesOn == 1) { tilesOn = if (it) 1 else 0 }
                 SheetLabel(tr("Second column", "İkinci sütun"))
                 Column2.entries.forEach { c -> Choice(c.label, null, col2 == c.ordinal) { col2 = c.ordinal } }
             }

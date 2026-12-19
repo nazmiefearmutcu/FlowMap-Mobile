@@ -134,7 +134,6 @@ fun ProChart(
     vp: ChartViewport,
     cross: ProCrosshair,
     haptics: Boolean,
-    onLoadOlder: () -> Unit,
     onEditIndicator: (IndicatorConfig, Boolean) -> Unit,
     onPriceLongPress: (Double) -> Unit,
     modifier: Modifier = Modifier,
@@ -174,10 +173,8 @@ fun ProChart(
     val refs = remember { ProRefs() }
     refs.bars = bars
     refs.candles = candles
-    refs.data = data
     refs.haptics = haptics
     refs.panes = paneOut.map { it.second }
-    val loadOlder by rememberUpdatedState(onLoadOlder)
     val longPressPrice by rememberUpdatedState(onPriceLongPress)
     val tol = with(density) { 16.dp.toPx() }
 
@@ -186,7 +183,7 @@ fun ProChart(
     vp.invertY = settings.invert
 
     // First view: the last ~90 bars with room on the right.
-    LaunchedEffect(symbol, interval, candles.isNotEmpty()) {
+    LaunchedEffect(vp, symbol, interval, candles.isNotEmpty()) {
         if (candles.isEmpty()) return@LaunchedEffect
         val last = candles.last().t
         vp.dataStart = candles.first().t.toDouble()
@@ -200,7 +197,7 @@ fun ProChart(
         }
     }
     // Keep the data limits and the live edge current.
-    LaunchedEffect(data.version) {
+    LaunchedEffect(vp, data.version) {
         if (candles.isEmpty() || !vp.initialized) return@LaunchedEffect
         vp.dataStart = candles.first().t.toDouble()
         vp.dataEnd = (candles.last().t + ms).toDouble()
@@ -238,14 +235,6 @@ fun ProChart(
             }
         }
     }
-    // Load older history when the left edge comes near the first bar.
-    fun maybeLoadOlder() {
-        val d = refs.data
-        if (d.reachedStart || d.loadingOlder || d.candles.isEmpty()) return
-        if (vp.xMin < vp.dataStart + vp.xSpan * 0.3) loadOlder()
-    }
-    LaunchedEffect(data.version) { maybeLoadOlder() }
-
     // One-second clock for the candle countdown.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(settings.countdown) {
@@ -319,7 +308,6 @@ fun ProChart(
                             onScrubEnd = { },
                             onInteraction = { if (!cross.sticky) cross.clear() },
                             claim = { p -> draw.claim(p, vp, refs.candles, ms, tol) },
-                            onViewChanged = { maybeLoadOlder() },
                         ),
                     ),
             ) {
@@ -335,7 +323,7 @@ fun ProChart(
                 Column(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 4.dp, end = 6.dp).onSizeChanged { legendPx = it.height + 8 }) {
                     if (settings.dataBar && bars.size > 0) {
                         val i = if (cross.active) bars.t.lowerBound(cross.barT).coerceIn(0, bars.size - 1) else bars.size - 1
-                        DataBar(bars, i)
+                        DataBar(bars, i, ms)
                     }
                     if (settings.legend) {
                         overlayOut.forEach { (cfg, out) ->
@@ -406,7 +394,6 @@ fun ProChart(
                                 onScrub = { p -> setCross(p.x, k, refs.paneValue(k, vp, ms, p.y, density), true) },
                                 onScrubEnd = { },
                                 onInteraction = { if (!cross.sticky) cross.clear() },
-                                onViewChanged = { maybeLoadOlder() },
                             ),
                             lockY = true,
                         ),
@@ -462,7 +449,6 @@ fun rememberPaneFraction(id: String, default: Float = 0.17f): PaneFraction = rem
 class ProRefs {
     var bars: Bars = Bars.of(emptyList())
     var candles: List<Candle> = emptyList()
-    var data: ProData = ProData()
     var haptics: Boolean = true
     var panes: List<IndicatorOutput> = emptyList()
     val paneH = HashMap<Int, Dp>()
@@ -476,8 +462,14 @@ class ProRefs {
     }
 }
 
+private fun barDatePattern(ms: Long) = when {
+    ms >= Interval.D1.ms -> "yyyy-MM-dd"
+    ms < Interval.M1.ms -> "yyyy-MM-dd HH:mm:ss"
+    else -> "yyyy-MM-dd HH:mm"
+}
+
 @Composable
-private fun DataBar(b: Bars, i: Int) {
+private fun DataBar(b: Bars, i: Int, ms: Long) {
     if (i < 0 || i >= b.size) return
     val prev = if (i > 0) b.c[i - 1] else b.o[i]
     val chg = b.c[i] - prev
@@ -486,7 +478,7 @@ private fun DataBar(b: Bars, i: Int) {
     val col = if (chg >= 0) Fm.up else Fm.down
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(Fmt.format(if (b.size > 1 && b.t[1] - b.t[0] < 60_000L) "MM-dd HH:mm:ss" else "MM-dd HH:mm", b.real[i]), color = ChartTone.textDim, fontSize = 10.sp, style = Fm.num)
+        Text(Fmt.format(barDatePattern(ms), b.real[i]), color = ChartTone.textDim, fontSize = 10.sp, style = Fm.num)
         Kv("O", Fmt.price(b.o[i]), col)
         Kv("H", Fmt.price(b.h[i]), col)
         Kv("L", Fmt.price(b.l[i]), col)
@@ -738,7 +730,7 @@ private fun DrawScope.drawTimeAxis(vp: ChartViewport, cross: ProCrosshair, ms: L
     if (cross.active) {
         val x = vp.xToPx(cross.barT + ms / 2.0)
         val real = if (bars.size > 0) bars.real[bars.t.lowerBound(cross.barT).coerceIn(0, bars.size - 1)] else cross.barT
-        val text = if (ms >= 86_400_000L) Fmt.format("yyyy-MM-dd", real) else if (ms < 60_000L) Fmt.format("HH:mm:ss", real) else Fmt.format("MM-dd HH:mm", real)
+        val text = Fmt.format(barDatePattern(ms), real)
         val l = measurer.measure(text, axisText.copy(color = Color.White, fontWeight = FontWeight.Bold))
         val w = l.size.width + 8.dp.toPx()
         val left = (x - w / 2).clampTo(size.width - w)

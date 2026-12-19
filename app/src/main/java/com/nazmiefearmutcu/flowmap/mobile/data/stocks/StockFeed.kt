@@ -85,7 +85,8 @@ class StockFeed(val ticker: String, requested: Interval, val extended: Boolean =
         try {
             val now = System.currentTimeMillis()
             val from = initialFrom(now)
-            val (q, list) = if (from == null) YahooStocks.chart(ticker, interval, null, null, range = "max") else YahooStocks.chart(ticker, interval, from, now, prePost = extended)
+            // Yahoo silently resamples range=max to monthly bars, even for daily requests.
+            val (q, list) = YahooStocks.chart(ticker, interval, from ?: 0L, now, prePost = extended)
             quote(q)
             synchronized(lock) { candles = ProFeed.merge(candles, keep(list)) }
             historyLoaded = true
@@ -99,7 +100,7 @@ class StockFeed(val ticker: String, requested: Interval, val extended: Boolean =
     }
 
     /** Drops bars the session axis does not show (e.g. after-hours prints past 19:00). */
-    private fun keep(list: List<Candle>) = if (intraday) list.filter { session.inSession(it.t) } else list
+    private fun keep(list: List<Candle>) = if (intraday && com.nazmiefearmutcu.flowmap.mobile.data.Market.forTicker(ticker).us) list.filter { session.inSession(it.t) } else list
 
     private fun quote(q: StockQuote) = StockQuotes.put(ticker, q)
 
@@ -129,7 +130,7 @@ class StockFeed(val ticker: String, requested: Interval, val extended: Boolean =
         val floor = now - YahooStocks.maxHistoryMs(interval)
         val from = maxOf(floor, first - YahooStocks.maxSpanPerRequestMs(interval))
         if (from >= first - interval.ms) { _state.update { it.copy(reachedStart = true) }; return }
-        _state.update { it.copy(loadingOlder = true) }
+        _state.update { it.copy(loadingOlder = true, historyError = null) }
         olderJob = scope.launch {
             try {
                 val (_, list) = YahooStocks.chart(ticker, interval, from, first - 1, prePost = extended)
@@ -139,9 +140,8 @@ class StockFeed(val ticker: String, requested: Interval, val extended: Boolean =
                 publish()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Yahoo keeps only so much intraday history: treat a refusal as the start.
-                _state.update { it.copy(loadingOlder = false, reachedStart = true) }
+            } catch (e: Exception) {
+                _state.update { it.copy(loadingOlder = false, historyError = e.userMessage()) }
             }
         }
     }

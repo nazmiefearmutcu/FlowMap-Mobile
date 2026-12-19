@@ -9,6 +9,7 @@ import com.nazmiefearmutcu.flowmap.mobile.data.Interval
 import com.nazmiefearmutcu.flowmap.mobile.data.Venue
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.ChartFeed
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.ProFeed
+import com.nazmiefearmutcu.flowmap.mobile.data.pro.SecondFeed
 import com.nazmiefearmutcu.flowmap.mobile.data.pro.TickerFeed
 import com.nazmiefearmutcu.flowmap.mobile.data.stocks.STOCK_PREFIX
 import com.nazmiefearmutcu.flowmap.mobile.data.stocks.StockFeed
@@ -126,7 +127,7 @@ class ProChartViewModel : ViewModel() {
         val k = key(v, sym, iv, ext)
         val f = cache.remove(k) ?: when {
             isStock(sym) -> StockFeed(stockTicker(sym), YahooStocks.nearest(iv), ext)
-            iv == Interval.S1 -> com.nazmiefearmutcu.flowmap.mobile.data.pro.SecondFeed(v, sym)
+            iv == Interval.S1 -> SecondFeed(v, sym)
             else -> ProFeed(v, sym, iv)
         }
         cache[k] = f
@@ -156,7 +157,13 @@ class ProChartViewModel : ViewModel() {
 
     private fun switchCompare(v: Venue, symbols: List<String>, iv: Interval, visible: Boolean) {
         val old = _compare.value
-        val next = symbols.take(3).map { s -> old.firstOrNull { it.symbol == s && it.interval == iv && (it as? ProFeed)?.venue == v } ?: ProFeed(v, s, iv) }
+        val next = symbols.take(3).map { s ->
+            old.firstOrNull { it.symbol == s && it.interval == iv && when (it) {
+                is ProFeed -> it.venue == v
+                is SecondFeed -> it.venue == v
+                else -> false
+            } } ?: if (iv == Interval.S1) SecondFeed(v, s) else ProFeed(v, s, iv)
+        }
         old.filter { it !in next }.forEach { it.stop() }
         _compare.value = next
         next.forEach { if (visible && AppGraph.foreground.value) it.start() else it.pause() }

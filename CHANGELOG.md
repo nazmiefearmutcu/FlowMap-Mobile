@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.0 — 2026-12-19
+
+### Assistant
+The FlowMap logo at the top left of Home is now the assistant button. Write or speak in Turkish or English.
+- **Price alerts that notify or ring**: "BTC 60 binin altına düşerse haber ver", "NVDA %5 yükselirse alarm çal", "tell me when ETH hits 2,000", a 24-hour change ("BTC günlük %10 düşerse"), a move both ways ("BTC %2 oynarsa"), or two alerts in one sentence. "Haber ver / bildir" sends a notification; "alarm / çalsın / uyandır" rings until you stop it.
+- **Clock alarms and reminders**: "yarın 7 buçukta uyandır", "10 dakika sonra alarm kur", "hafta içi her sabah 6:45'te alarm kur", "remind me in 20 minutes to check ETH".
+- **Scheduled market briefs**: "her sabah 9'da piyasa özeti gönder" sends the prices of your favourites (or the coins you name) as a notification.
+- **Market questions**: prices, RSI, MACD, EMA, Bollinger and ATR for an interval, funding, open interest, long/short ratio and liquidations, top gainers and losers, news, Fear & Greed. Every figure comes from the same live sources as the app.
+- **The app and the phone**: opens a chart with an interval and indicators ("BTC 15 dakikalık grafiği aç, RSI ekle"), edits favourites, switches theme and language, adds calendar events, prepares a call or a message (you tap *Call* or press send yourself), opens apps, turns the flashlight on or off, sets volumes and tells the battery level.
+- Asks for what is missing ("Hangi fiyatta?", "Saat kaça?"), remembers the asset you were talking about ("peki RSI?"), lists and deletes alarms, and puts an *Undo* button under everything it creates.
+- **Voice**: the microphone button uses the phone's speech recogniser; answers to spoken questions can be read aloud.
+- **Two brains, the same tools**: the built-in assistant runs on the phone with no key and no server; it understands commands but does not chat freely. With your own Claude API key (*Assistant settings*; Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5) it also holds a free conversation and combines several steps. The key is encrypted with the Android Keystore and left out of backups; if Claude cannot be reached, the built-in assistant takes over so an alarm never depends on a server.
+- **Permissions page** (shield icon) lists what the assistant can use, why, and what is still off, with *Allow everything*.
+
+### Alerts that really arrive
+- **Instant alerts** (on by default, *Profile › Charts*): while an alert is set, a small permanent notification keeps a watch running with the app closed, checking every 5 s near the level up to every 60 s far from it. It also tests the 1-minute highs and lows since the last check, so a level touched for a moment between two checks still fires. The 15-minute background check stays as a safety net, and the watch comes back after a restart.
+- **Ring like an alarm**: an alert or alarm can ring on the alarm channel until you stop it, open over the lock screen and snooze for 10 minutes.
+- Alarms and reminders use Android's alarm clock, so they go off at the exact minute, and are rescheduled after a restart, an update or a time-zone change.
+
+### World stock markets and personal Home
+- **15 stock markets**: United States, Borsa İstanbul, Germany, United Kingdom, France, Japan, India, Canada, Italy, Spain, Netherlands, Switzerland, Australia, Brazil and Hong Kong. Listings come from TradingView's public screener, charts and quotes from Yahoo Finance, prices in each market's own currency, with each market's main indices.
+- **Interests** on first start (markets, topics, crypto focus), editable in *Profile*. Your markets appear as tabs on Home.
+- **For you** and **Recently viewed** on the overview, picked from your interests, favourites and the assets you opened. The last 100 opens are kept only on the phone; history can be turned off or cleared.
+
+### Charts
+- Older candles are paged by end time, so scrolling back no longer leaves gaps around weekends, listings or rate limits; a failed page shows *Retry* instead of stopping. Daily and longer charts can show the whole history at once, with yearly ticks on the time axis.
+- The 1-second chart can compare symbols.
+- Heatmap settings (overlays, style, colour ramp, liquidity threshold slider) are in one sheet; candle colours moved to the Pro chart's settings.
+- Market data is parsed off the main thread, so loading a long history no longer freezes the screen.
+
 ## 1.2.0 — 2026-12-06
 
 ### Real data only
