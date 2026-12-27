@@ -170,4 +170,4 @@ python scripts/brand/pixel_assets.py --pdf "Pixel Bookmap Logo.pdf"
 
 ## Licence
 
-[Apache License 2.0](LICENSE). Copyright 2026 Nazmi Efe Armutcu.
+[NO CLAUDE](LICENSE). Copyright 2026 Nazmi Efe Armutcu.
